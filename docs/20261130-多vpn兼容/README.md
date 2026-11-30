@@ -1,4 +1,66 @@
-# 多 VPN 兼容与自动轮换（需求新增）
+# 多订阅测速与故障切换
+
+当前版本见 [0.1.7 托盘切换与中断恢复](0.1.7.md)。上一版记录见 [0.1.6 节点防抖与测速预算](0.1.6.md)。下文记录 0.1.5 的行为。
+
+## 结论
+
+0.1.5 支持 Linux Clash Verge Rev 的整份订阅切换。运行 `clash-vpn-change --region JP --interval 300`，程序先在当前订阅中选最快的日本节点。只有确认当前策略组没有日本候选，或所有日本候选均测速失败，才按托盘顺序试用下一份订阅。即使仅有一个候选，也会重新测速。
+
+## 变更内容
+
+- 每次切换后等待 Verge 重载完成，重新识别控制器、策略组和代理集合。首份选出可用节点的订阅保持启用。当前订阅内的多个代理集合仍合并比较。
+- 所有订阅均失败时尝试恢复原订阅和节点。试用期间检测到手动切换时，保留用户选择。中断后，下次自动运行从用户状态目录读取恢复记录。
+- 周期运行时每轮重新识别环境，初次启动时控制器离线也会按间隔重试。`--config` 继续使用指定控制器和策略组。
+
+## 效果与验证方式
+
+在 Verge 导入两份名称不同的订阅，并确认在当前桌面会话能运行 `busctl --user`。让第一份只有美国节点、第二份含一个可用日本节点，再运行 `clash-vpn-change --region JP`。终端应显示尝试第二份订阅及日本节点测速结果；再次运行会直接从第二份开始。
+
+本版通过 8 项单元测试和 21 项集成测试。两个架构的通用包和 RPM 中的可执行文件分别通过同一套 21 项集成测试。x86_64 包在 Alpine、Debian、Ubuntu 和 Arch Linux 容器中也分别通过这 21 项测试。Fedora 上的 RPM 安装和升级干跑通过。
+
+安装包均位于 `dist/0.1.5/`。用 `sha256sum 文件名` 核对下载内容。
+
+| 文件 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `clash-vpn-change-0.1.5-1.x86_64.rpm` | 966226 | `fb11e047b2c152ffe0a0a57e8138fc5d72fe393e6657faeeabf408e9ceba166a` |
+| `clash-vpn-change-linux-arm64.tar.gz` | 1130292 | `2abc8a5920f860109d4cdc82855eb950e54dd0a6139d7d02f068bcb5b6a5a9d5` |
+| `clash-vpn-change-linux-x86_64.tar.gz` | 1200982 | `ab5e9f8ed44cd518d76f55860ee15db722d8904f198684193b00daeed260c081` |
+
+在包所在目录安装或升级。个人安装示例使用 x86_64，ARM64 用户将文件名中的 `x86_64` 换成 `arm64`。升级前先停止旧进程。
+
+```sh
+tar -xzf clash-vpn-change-linux-x86_64.tar.gz
+install -Dm755 clash-vpn-change "$HOME/.local/bin/clash-vpn-change"
+"$HOME/.local/bin/clash-vpn-change" --version
+```
+
+使用 RPM 的 x86_64 用户可以先检查内容并干跑安装，再执行安装或升级。
+
+```sh
+pkg=./clash-vpn-change-0.1.5-1.x86_64.rpm
+rpm -qpl "$pkg"
+sudo rpm --define '_pkgverify_level digest' -Uvh --test "$pkg"
+sudo rpm --define '_pkgverify_level digest' -Uvh "$pkg"
+/usr/bin/clash-vpn-change --version
+```
+
+## 影响与风险
+
+切换整份订阅会同时应用该订阅的路由规则，重载期间连接可能短暂中断。认证失败、策略组不可读、重名或本轮时间不足时会报告原因。跨订阅操作通过桌面托盘完成，要求可以识别当前订阅和目标项；独立 Mihomo 可继续使用配置内选优。
+
+## 回滚方式
+
+停止周期命令。个人安装可重新解压 0.1.4 包并执行上面的个人安装命令；本机也可以用 `install -m755 ~/.local/bin/clash-vpn-change.0.1.4 ~/.local/bin/clash-vpn-change` 恢复备份。RPM 可用 `sudo rpm --define '_pkgverify_level digest' -Uvh --oldpackage ./clash-vpn-change-0.1.4-1.x86_64.rpm` 降级。卸载个人版用 `rm ~/.local/bin/clash-vpn-change`，卸载 RPM 用 `sudo rpm -e clash-vpn-change`。
+
+## 待确认
+
+实机覆盖到 Clash Verge Rev 2.5.0 托盘的只读识别。整份订阅的切换、重载、回滚和用户手动干预在隔离测试中验证。ARM64 使用 QEMU 验证，真实 ARM64 桌面及其他 Verge 版本仍待实测。
+
+---
+
+以下为历次需求记录。0.1.5 的实际使用行为以上文为准。
+
+## 历史需求：多 VPN 兼容与自动轮换
 
 > 主题：产品需求新增“多 VPN + 当前 VPN 全挂时切下一个重试”。本文是交付说明，你不需要读代码。
 

@@ -88,7 +88,7 @@ impl fmt::Display for ApiError {
 
 impl From<reqwest::Error> for ApiError {
     fn from(error: reqwest::Error) -> Self {
-        if error.is_timeout() {
+        if error.is_timeout() && !error.is_connect() {
             Self::Timeout
         } else if let Some(status) = error.status() {
             Self::Http(status)
@@ -96,6 +96,44 @@ impl From<reqwest::Error> for ApiError {
             Self::Response("控制 API 响应格式无效")
         } else {
             Self::Transport(error.without_url())
+        }
+    }
+}
+
+pub enum ProbeError {
+    Check(ApiError),
+    Observation(ApiError),
+    Unhealthy(&'static str),
+}
+
+impl ProbeError {
+    pub fn confirms_failure(&self, full_timeout: bool) -> bool {
+        matches!(self, Self::Unhealthy(_))
+            || (full_timeout && self.check_timed_out_or_unavailable())
+    }
+
+    fn check_timed_out_or_unavailable(&self) -> bool {
+        matches!(
+            self,
+            Self::Check(
+                ApiError::Timeout
+                    | ApiError::Http(StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT)
+            )
+        )
+    }
+
+    pub fn timed_out_or_unavailable(&self) -> bool {
+        self.check_timed_out_or_unavailable()
+            || matches!(self, Self::Observation(ApiError::Timeout))
+    }
+}
+
+impl fmt::Display for ProbeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Check(error) => error.fmt(f),
+            Self::Observation(error) => write!(f, "读取健康状态失败（{error}）"),
+            Self::Unhealthy(reason) => f.write_str(reason),
         }
     }
 }
@@ -150,18 +188,25 @@ impl Mihomo {
         node: &str,
         test_url: &str,
         timeout: Duration,
-    ) -> Result<u16, ApiError> {
+    ) -> Result<u16, ProbeError> {
         let deadline = Instant::now() + timeout;
-        let node_url = self.url(&["providers", "proxies", provider, node])?;
-        let check_url = self.url(&["providers", "proxies", provider, node, "healthcheck"])?;
+        let node_url = self
+            .url(&["providers", "proxies", provider, node])
+            .map_err(ProbeError::Check)?;
+        let check_url = self
+            .url(&["providers", "proxies", provider, node, "healthcheck"])
+            .map_err(ProbeError::Check)?;
         let request = self.client.get(check_url).query(&[
             ("url", test_url),
             ("timeout", &timeout.as_millis().max(1).to_string()),
             ("expected", "200-299"),
         ]);
-        let delay: Delay = self.get(request, timeout).await?;
+        let delay: Delay = self
+            .get(request, timeout)
+            .await
+            .map_err(ProbeError::Check)?;
         if delay.delay == 0 || delay.delay == u16::MAX {
-            return Err(ApiError::Response("Mihomo 返回测速失败值"));
+            return Err(ProbeError::Unhealthy("Mihomo 返回测速失败值"));
         }
         // Mihomo can return a latency even when the test URL failed its status check.
         let health: Health = self
@@ -169,16 +214,20 @@ impl Mihomo {
                 self.client.get(node_url),
                 deadline.saturating_duration_since(Instant::now()),
             )
-            .await?;
-        let verified = health.extra.get(test_url).is_some_and(|state| {
-            state.alive
-                && state
-                    .history
-                    .last()
-                    .is_some_and(|last| last.delay == delay.delay)
-        });
-        if !verified {
-            return Err(ApiError::Response("测速 URL 健康状态未通过或结果已更新"));
+            .await
+            .map_err(ProbeError::Observation)?;
+        let Some(state) = health.extra.get(test_url) else {
+            return Err(ProbeError::Observation(ApiError::Response(
+                "未找到测速 URL 的健康状态",
+            )));
+        };
+        if !state.alive {
+            return Err(ProbeError::Unhealthy("测速 URL 健康状态未通过"));
+        }
+        if state.history.last().map(|last| last.delay) != Some(delay.delay) {
+            return Err(ProbeError::Observation(ApiError::Response(
+                "测速 URL 健康记录缺失或结果已更新",
+            )));
         }
         Ok(delay.delay)
     }
@@ -220,5 +269,32 @@ impl Mihomo {
             return Err(ApiError::Http(response.status()));
         }
         Ok(response.json().await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_node_failures_with_sufficient_probe_budget_confirm_exhaustion() {
+        for error in [
+            ApiError::Timeout,
+            ApiError::Http(StatusCode::GATEWAY_TIMEOUT),
+            ApiError::Http(StatusCode::SERVICE_UNAVAILABLE),
+        ] {
+            let probe = ProbeError::Check(error);
+            assert!(probe.confirms_failure(true));
+            assert!(!probe.confirms_failure(false));
+        }
+        for error in [
+            ProbeError::Observation(ApiError::Timeout),
+            ProbeError::Observation(ApiError::Http(StatusCode::SERVICE_UNAVAILABLE)),
+            ProbeError::Check(ApiError::Http(StatusCode::UNAUTHORIZED)),
+            ProbeError::Check(ApiError::Response("无效响应")),
+        ] {
+            assert!(!error.confirms_failure(true));
+        }
+        assert!(ProbeError::Unhealthy("健康检查未通过").confirms_failure(true));
     }
 }

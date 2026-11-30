@@ -9,6 +9,10 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
+#[path = "switch/verge.rs"]
+mod verge;
+
 // Release checks run the same fixtures against a binary extracted from the archive.
 fn cli() -> Command {
     Command::new(
@@ -21,6 +25,7 @@ type Provider<'a> = (&'a str, &'a [(&'a str, Option<u16>)]);
 
 struct Controller {
     path: PathBuf,
+    selected: Arc<Mutex<String>>,
     requests: Arc<Mutex<Vec<String>>>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
@@ -35,6 +40,15 @@ impl Controller {
         providers: &[Provider<'_>],
         previous: &str,
         stalled_provider: Option<&str>,
+    ) -> Self {
+        Self::with_response(providers, previous, stalled_provider, None)
+    }
+
+    fn with_response(
+        providers: &[Provider<'_>],
+        previous: &str,
+        stalled_provider: Option<&str>,
+        error: Option<(&str, u16)>,
     ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -118,6 +132,9 @@ impl Controller {
                 (200, json!({"providers": sources})),
             ),
         ]);
+        if let Some((route, status)) = error {
+            replies.insert(route.to_owned(), (status, json!({"message": "failed"})));
+        }
 
         let url = format!("http://{address}");
         fs::write(
@@ -131,7 +148,8 @@ impl Controller {
         )
         .unwrap();
 
-        let mut now = previous.to_string();
+        let selected = Arc::new(Mutex::new(previous.to_string()));
+        let now = Arc::clone(&selected);
         let requests = Arc::new(Mutex::new(Vec::new()));
         let worker_requests = Arc::clone(&requests);
         let stop = Arc::new(AtomicBool::new(false));
@@ -155,17 +173,23 @@ impl Controller {
                 worker_requests.lock().unwrap().push(request.clone());
                 let (method, target) = request.split_once(' ').unwrap();
                 let route = target.split('?').next().unwrap();
-                if stalled_route.as_deref() == Some(route) {
+                if stalled_route.as_deref().is_some_and(|stalled| {
+                    stalled == route
+                        || (stalled
+                            .strip_suffix('*')
+                            .is_some_and(|prefix| route.starts_with(prefix))
+                            && route.ends_with("/healthcheck"))
+                }) {
                     stalled.push(stream);
                     continue;
                 }
                 let (status, body) = match (method, route) {
                     ("GET", "/proxies/Proxy") => (
                         200,
-                        json!({"name": "Proxy", "type": "Selector", "all": all, "now": now}),
+                        json!({"name": "Proxy", "type": "Selector", "all": all, "now": *now.lock().unwrap()}),
                     ),
                     ("PUT", "/proxies/Proxy") => {
-                        now = body["name"].as_str().unwrap().to_string();
+                        *now.lock().unwrap() = body["name"].as_str().unwrap().to_string();
                         (204, Value::Null)
                     }
                     _ => replies
@@ -188,6 +212,7 @@ impl Controller {
 
         Self {
             path,
+            selected,
             requests,
             stop,
             worker: Some(worker),
@@ -275,7 +300,7 @@ fn single_matching_node_must_pass_a_fresh_test() {
 fn compares_all_providers_and_verifies_the_winning_switch() {
     let controller = Controller::start(
         &[
-            ("first", &[("HK slow", Some(80)), ("US fast", Some(1))]),
+            ("first", &[("HK slow", Some(380)), ("US fast", Some(1))]),
             ("second", &[("JP / fast", Some(30))]),
             ("broken", &[("JP down", None)]),
         ],
@@ -291,6 +316,7 @@ fn compares_all_providers_and_verifies_the_winning_switch() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("JP / fast") && stdout.contains("second") && stdout.contains("30 ms"));
+    assert_eq!(*controller.selected.lock().unwrap(), "JP / fast");
     let requests = controller.requests();
     assert!(requests
         .iter()
@@ -303,6 +329,88 @@ fn compares_all_providers_and_verifies_the_winning_switch() {
         &requests[requests.len() - 2..],
         ["PUT /proxies/Proxy", "GET /proxies/Proxy"]
     );
+}
+
+#[test]
+fn current_node_threshold_uses_fresh_region_matched_results() {
+    for (current, other, keep) in [
+        (Some(299), 10, true),
+        (Some(300), 80, true),
+        (Some(301), 300, false),
+        (Some(401), 400, false),
+        (Some(410), 410, true),
+        (Some(500), 510, true),
+        (None, 450, false),
+    ] {
+        let controller = Controller::start(
+            &[
+                ("first", &[("JP other", Some(other))]),
+                ("second", &[("JP current", current)]),
+            ],
+            "JP current",
+        );
+        let output = controller.run("JP");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            controller.requests().iter().any(|r| r.starts_with("PUT ")),
+            !keep,
+            "current={current:?}, alternative={other}"
+        );
+    }
+}
+
+#[test]
+fn control_error_measuring_current_does_not_trigger_a_switch() {
+    let controller = Controller::with_response(
+        &[("one", &[("JP current", Some(20)), ("JP other", Some(10))])],
+        "JP current",
+        None,
+        Some(("/providers/proxies/one/JP%20current/healthcheck", 401)),
+    );
+    let output = controller.run("JP");
+    assert!(!output.status.success());
+    assert!(!controller.requests().iter().any(|r| r.starts_with("PUT ")));
+}
+
+#[test]
+fn unfinished_candidates_at_deadline_do_not_apply_a_partial_winner() {
+    let controller = Controller::with_stalled_provider(
+        &[(
+            "one",
+            &[
+                ("JP fast", Some(10)),
+                ("JP pending", None),
+                ("JP queued", Some(5)),
+            ],
+        )],
+        "Old",
+        Some("one/JP%20pending/healthcheck"),
+    );
+    controller.set_config("round_timeout_ms", json!(2000));
+    controller.set_config("concurrency", json!(1));
+    let output = controller.run("JP");
+    assert!(
+        !output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("未测完"));
+    assert!(!controller.requests().iter().any(|r| r.starts_with("PUT ")));
+}
+
+#[test]
+fn configured_long_timeout_is_capped_at_three_seconds() {
+    let controller = Controller::start(&[("one", &[("JP current", Some(12))])], "JP current");
+    controller.set_config("node_timeout_ms", json!(10_000));
+    assert!(controller.run("JP").status.success());
+    assert!(controller
+        .requests()
+        .iter()
+        .any(|r| r.contains("healthcheck?") && r.contains("timeout=3000&")));
 }
 
 #[test]
@@ -359,6 +467,27 @@ fn hanging_provider_does_not_block_probing_a_healthy_provider() {
         .requests()
         .iter()
         .any(|request| request.starts_with("PUT")));
+}
+
+#[test]
+fn unread_provider_with_a_known_unmeasured_group_member_preserves_selection() {
+    let controller = Controller::with_stalled_provider(
+        &[
+            ("hanging", &[("JP pending", Some(5))]),
+            ("healthy", &[("JP good", Some(30))]),
+        ],
+        "Old",
+        Some("hanging"),
+    );
+    controller.set_config("round_timeout_ms", json!(2000));
+    let output = controller.run("JP");
+    assert!(
+        !output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("未测完"));
+    assert!(!controller.requests().iter().any(|r| r.starts_with("PUT ")));
 }
 
 #[test]

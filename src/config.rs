@@ -8,6 +8,9 @@ use std::{
     time::Duration,
 };
 
+const NODE_LIMIT_MS: u64 = 3000;
+const ROUND_LIMIT_MS: u64 = 30_000;
+pub const PROFILE_LIMIT: Duration = Duration::from_secs(10);
 pub const APPLY_BUDGET: Duration = Duration::from_millis(1500);
 
 #[derive(Default, Deserialize)]
@@ -114,11 +117,7 @@ fn validate(config: FileConfig, regions: Option<&str>) -> Result<Config, ConfigE
         ));
     }
     let regions = match regions {
-        Some(value) if value.trim().is_empty() => HashSet::new(),
-        Some(value) => value
-            .split(',')
-            .map(region_code)
-            .collect::<Result<_, _>>()?,
+        Some(value) => cli_regions(value)?,
         None => config
             .regions
             .iter()
@@ -135,8 +134,8 @@ fn validate(config: FileConfig, regions: Option<&str>) -> Result<Config, ConfigE
     if !Url::parse(&test_url).is_ok_and(|url| matches!(url.scheme(), "http" | "https")) {
         return Err(invalid("test_url 必须是 HTTP 或 HTTPS 地址"));
     }
-    let node_timeout_ms = config.node_timeout_ms.unwrap_or(3000);
-    let round_timeout_ms = config.round_timeout_ms.unwrap_or(30_000);
+    let node_timeout_ms = config.node_timeout_ms.unwrap_or(NODE_LIMIT_MS);
+    let round_timeout_ms = config.round_timeout_ms.unwrap_or(ROUND_LIMIT_MS);
     let concurrency = config.concurrency.unwrap_or(8);
     if !(1..=i16::MAX as u64).contains(&node_timeout_ms) {
         return Err(invalid("node_timeout_ms 必须介于 1 和 32767 之间"));
@@ -154,8 +153,8 @@ fn validate(config: FileConfig, regions: Option<&str>) -> Result<Config, ConfigE
         regions,
         node_regions,
         test_url,
-        node_timeout: Duration::from_millis(node_timeout_ms),
-        round_timeout: Duration::from_millis(round_timeout_ms),
+        node_timeout: Duration::from_millis(node_timeout_ms.min(NODE_LIMIT_MS)),
+        round_timeout: Duration::from_millis(round_timeout_ms.min(ROUND_LIMIT_MS)),
         concurrency,
     })
 }
@@ -182,6 +181,13 @@ pub fn is_name(name: &str) -> bool {
         && !name.as_bytes().windows(3).any(|bytes| {
             bytes[0] == b'%' && bytes[1].is_ascii_hexdigit() && bytes[2].is_ascii_hexdigit()
         })
+}
+
+pub fn cli_regions(value: &str) -> Result<HashSet<String>, ConfigError> {
+    if value.trim().is_empty() {
+        return Ok(HashSet::new());
+    }
+    value.split(',').map(region_code).collect()
 }
 
 fn region_code(code: &str) -> Result<String, ConfigError> {
