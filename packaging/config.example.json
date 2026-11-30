@@ -1,0 +1,11 @@
+{
+  "controller": "http://127.0.0.1:9090",
+  "group": "Proxy",
+  "providers": ["Provider-A", "Provider-B"],
+  "regions": ["HK", "JP"],
+  "node_regions": {},
+  "test_url": "https://www.gstatic.com/generate_204",
+  "node_timeout_ms": 3000,
+  "round_timeout_ms": 30000,
+  "concurrency": 8
+}
