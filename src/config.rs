@@ -10,7 +10,7 @@ use std::{
 
 pub const APPLY_BUDGET: Duration = Duration::from_millis(1500);
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileConfig {
     controller: String,
@@ -60,33 +60,45 @@ impl fmt::Display for ConfigError {
     }
 }
 
-pub fn load(path: Option<&Path>, regions: Option<&str>) -> Result<Config, ConfigError> {
-    let config = match path {
-        Some(path) => {
-            let contents = fs::read(path).map_err(ConfigError::Read)?;
-            serde_json::from_slice(&contents).map_err(ConfigError::Parse)?
-        }
-        None => FileConfig {
-            controller: "/tmp/verge/verge-mihomo.sock".into(),
-            group: "节点选择".into(),
-            providers: vec!["节点选择".into()],
-            regions: Vec::new(),
-            node_regions: HashMap::new(),
-            test_url: None,
-            node_timeout_ms: None,
-            round_timeout_ms: None,
-            concurrency: None,
+pub fn load(path: &Path, regions: Option<&str>) -> Result<Config, ConfigError> {
+    let contents = fs::read(path).map_err(ConfigError::Read)?;
+    validate(
+        serde_json::from_slice(&contents).map_err(ConfigError::Parse)?,
+        regions,
+    )
+}
+
+pub fn discovered(
+    controller: String,
+    group: String,
+    providers: Vec<String>,
+    regions: Option<&str>,
+) -> Result<Config, ConfigError> {
+    validate(
+        FileConfig {
+            controller,
+            group,
+            providers,
+            ..Default::default()
         },
-    };
-    let controller = if Path::new(&config.controller).is_absolute() {
-        Controller::Unix(PathBuf::from(config.controller))
+        regions,
+    )
+}
+
+pub fn controller(address: &str) -> Result<Controller, ConfigError> {
+    if Path::new(address).is_absolute() {
+        Ok(Controller::Unix(address.into()))
     } else {
-        let url = Url::parse(&config.controller)
+        Url::parse(address)
             .ok()
             .filter(is_loopback_controller)
-            .ok_or_else(|| invalid("controller 应为本机 HTTP 控制地址或 Unix 套接字的绝对路径"))?;
-        Controller::Http(url)
-    };
+            .map(Controller::Http)
+            .ok_or_else(|| invalid("controller 应为本机 HTTP 控制地址或 Unix 套接字的绝对路径"))
+    }
+}
+
+fn validate(config: FileConfig, regions: Option<&str>) -> Result<Config, ConfigError> {
+    let controller = controller(&config.controller)?;
     if !is_name(&config.group) {
         return Err(invalid("group 必须是有效的策略组名称"));
     }

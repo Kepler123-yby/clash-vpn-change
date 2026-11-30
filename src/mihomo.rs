@@ -19,8 +19,10 @@ pub struct Group {
 }
 
 #[derive(Deserialize)]
-struct Provider {
-    proxies: Vec<Node>,
+pub struct Provider {
+    #[serde(default, rename = "vehicleType")]
+    pub vehicle: String,
+    pub proxies: Vec<Node>,
 }
 
 #[derive(Deserialize)]
@@ -28,6 +30,25 @@ pub struct Node {
     pub name: String,
     #[serde(rename = "type")]
     pub kind: String,
+}
+
+impl Node {
+    pub fn is_leaf(&self) -> bool {
+        !matches!(
+            self.kind.to_ascii_lowercase().as_str(),
+            "direct"
+                | "reject"
+                | "rejectdrop"
+                | "compatible"
+                | "pass"
+                | "selector"
+                | "urltest"
+                | "fallback"
+                | "loadbalance"
+                | "relay"
+                | "dns"
+        )
+    }
 }
 
 #[derive(Deserialize)]
@@ -101,6 +122,11 @@ impl Mihomo {
         }
         let client = builder.default_headers(headers).build()?;
         Ok(Self { client, base })
+    }
+
+    pub async fn inspect<T: DeserializeOwned>(&self, path: &[&str]) -> Result<T, ApiError> {
+        self.get(self.client.get(self.url(path)?), Duration::from_secs(2))
+            .await
     }
 
     pub async fn group(&self, name: &str, timeout: Duration) -> Result<Group, ApiError> {

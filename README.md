@@ -4,7 +4,7 @@
 
 ## 日常使用
 
-从 0.1.2 开始，CLI 内置本机 Clash Verge Rev 的控制套接字 `/tmp/verge/verge-mihomo.sock`，策略组和代理集合均为「节点选择」。在任意目录传入地区即可测速并切换一次：
+安装后，启动 Clash 并加载订阅，在任意目录运行以下命令即可选一次日本节点。首次运行也无需准备 JSON 或单独执行脚本。
 
 ```bash
 clash-vpn-change --region JP
@@ -16,7 +16,7 @@ clash-vpn-change --region JP
 clash-vpn-change --region JP --interval 300
 ```
 
-多个地区用逗号隔开，例如 `--region HK,JP`。使用内置配置时，省略地区表示不限地区。
+多个地区用逗号隔开，例如 `--region HK,JP`。自动识别时，省略地区表示不限地区。
 
 程序会立即执行第一轮，每轮结束后等待 300 秒。按 **Ctrl+C** 停止。要恢复先前的节点，可在 Clash 的策略组里选回输出中显示的原节点。
 
@@ -24,18 +24,24 @@ clash-vpn-change --region JP --interval 300
 
 ### 1. 安装 CLI
 
-在 Fedora x86_64 上，取得 `clash-vpn-change-0.1.2-1.x86_64.rpm` 后，在安装包所在目录运行：
+在 Fedora x86_64 上，取得 `clash-vpn-change-0.1.3-1.x86_64.rpm` 后，在安装包所在目录运行：
 
 ```bash
-sudo rpm --define '_pkgverify_level digest' -Uvh ./clash-vpn-change-0.1.2-1.x86_64.rpm
+sudo rpm --define '_pkgverify_level digest' -Uvh ./clash-vpn-change-0.1.3-1.x86_64.rpm
 clash-vpn-change --version
 ```
 
-版本应显示 `clash-vpn-change 0.1.2`。本地 RPM 使用摘要校验。下文使用命令名 `clash-vpn-change`；如果终端找到的是旧版，运行 `type -a clash-vpn-change` 查看路径，改用已安装的 0.1.2 完整路径。
+版本应显示 `clash-vpn-change 0.1.3`。本地 RPM 使用摘要校验。下文使用命令名 `clash-vpn-change`；如果终端找到的是旧版，运行 `type -a clash-vpn-change` 查看路径，可直接运行 `/usr/bin/clash-vpn-change`。
 
-### 2. 可选：自定义配置
+### 2. 首次运行
 
-日常使用内置配置可直接运行上面的命令。需要使用其他控制器、策略组或代理集合时，创建以下文件，并在运行时用 `--config` 指定它。
+运行 `clash-vpn-change --region JP`。首行会列出控制器、策略组和代理集合。规则模式使用兜底规则指向的手动策略组，全局模式从 `GLOBAL` 开始检查当前选中的组。有多个可选组且无法判断时，在终端输入一次编号。以后同一控制器会复用仍有效的选择。后台使用前可以先在终端运行一次。
+
+Linux 上会读取 Clash Verge Rev 的运行配置或 Mihomo、Clash 常用配置目录里的 `config.yaml`，支持 XDG 目录。程序会验证控制接口返回的版本。常见的 `7897` 是代理流量端口，只有运行配置里的控制端口或套接字才能用于切换。
+
+### 3. 可选配置
+
+使用非标准配置目录、多个本机实例，或想固定策略组时，用 `--config` 指定 JSON。这会跳过启动识别。已有配置可继续使用。
 
 ```bash
 mkdir -p ~/.config/clash-vpn-change
@@ -69,7 +75,7 @@ curl -fsS --unix-socket /tmp/verge/verge-mihomo.sock http://localhost/providers/
 
 #### HTTP 控制器：生成并写入密钥
 
-如果 `controller` 填的是上例中的 `.sock` 路径，可以直接跳到「运行并查看结果」。使用 HTTP 地址时，按下列步骤让 Mihomo 和 CLI 使用同一把密钥。[Mihomo 外部控制配置](https://wiki.metacubex.one/config/general/)
+如果 `controller` 填的是上例中的 `.sock` 路径，可以直接跳到「使用手动配置运行」。自动识别 HTTP 控制器时，CLI 可读取同一份运行配置里的普通单行密钥。使用手动 JSON、复杂 YAML 写法或收到 HTTP 401 时，可通过环境变量提供密钥。[Mihomo 外部控制配置](https://wiki.metacubex.one/config/general/)
 
 **生成密钥。** 如果控制器已经设置过密钥，直接沿用，跳到「让 CLI 读取密钥」。首次设置时，在终端运行下面的命令，复制输出的完整一行（64 个十六进制字符）：
 
@@ -87,7 +93,7 @@ external-controller: 127.0.0.1:9097
 secret: "在此粘贴生成的完整密钥"
 ```
 
-**让 CLI 读取密钥。** 在 CLI 的 `config.json` 中将 `controller` 设为 `"http://127.0.0.1:9097"`。密钥通过环境变量传入。在准备运行 CLI 的 Bash 终端执行以下命令，按提示粘贴同一把密钥并回车（输入时不会回显）。新开终端时重复这一步。
+**让 CLI 读取密钥。** 自动识别模式会先使用环境变量指定的值，未设置时读取运行配置。使用手动 JSON 时，将 `controller` 设为实际 HTTP 地址，并通过环境变量提供密钥。在准备运行 CLI 的 Bash 终端执行以下命令，按提示粘贴同一把密钥并回车（输入时不会回显）。新开终端时重复这一步。
 
 ```bash
 read -rsp 'Mihomo 控制器密钥：' MIHOMO_SECRET
@@ -104,7 +110,7 @@ printf 'Authorization: Bearer %s\n' "$MIHOMO_SECRET" |
 
 返回 `200 OK` 和版本信息后即可运行 CLI。返回 `401 Unauthorized` 时，核对控制器已保存的密钥并重新输入。若提示连接被拒绝，检查外部控制是否已启用，以及命令中的端口是否与监听地址一致。
 
-### 3. 运行并查看结果
+### 4. 使用手动配置运行
 
 ```bash
 clash-vpn-change --config ~/.config/clash-vpn-change/config.json
@@ -143,7 +149,7 @@ clash-vpn-change --region ''
 
 ## 地区命令速查
 
-安装 0.1.2 后，在任意目录运行下表中的命令。每轮结束后等待 300 秒。只想运行一次时，省略 `--interval 300`。
+安装 0.1.3 后，在任意目录运行下表中的命令。每轮结束后等待 300 秒。只想运行一次时，省略 `--interval 300`。
 
 | 地区 | `--region` 代码 | 每 5 分钟选一次 |
 | --- | --- | --- |
@@ -169,6 +175,9 @@ clash-vpn-change --region ''
 
 | 终端提示 | 怎么处理 |
 | --- | --- |
+| 未找到可用的 Mihomo 控制器 | 启动 Clash 并检查外部控制接口。若配置在自定义路径，使用 `--config` 指定实际地址。 |
+| 没有含可测速节点的 select 策略组 | 加载订阅，并确认有可手动选择具体节点的策略组。 |
+| 请选择策略组 | 在终端运行一次并输入编号，或用 `--config` 固定策略组。 |
 | 无法读取目标策略组，尝试 0 | 先确认 Clash 已启动，再核对 `controller`。Linux 上使用示例套接字时，可运行 `curl --unix-socket /tmp/verge/verge-mihomo.sock http://localhost/version`。返回版本信息表示接口可用。 |
 | HTTP 401 | 在运行 CLI 的终端重新设置 `MIHOMO_SECRET`。 |
 | HTTP 404 或目标策略组必须是 select 类型 | 读取策略组时报错，检查 `group` 的全名和类型；读取某份订阅时报错，检查对应的 `providers` 名称。 |

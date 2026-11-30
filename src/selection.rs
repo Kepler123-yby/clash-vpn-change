@@ -108,11 +108,7 @@ fn candidates(
 ) -> VecDeque<Candidate> {
     let mut queue = VecDeque::new();
     for node in nodes {
-        if matches!(
-            node.kind.as_str(),
-            "Direct" | "DIRECT" | "Reject" | "REJECT" | "RejectDrop" | "Compatible" | "Pass"
-        ) || !regions::matches(config, &node.name)
-        {
+        if !node.is_leaf() || !regions::matches(config, &node.name) {
             continue;
         }
         report.matched += 1;

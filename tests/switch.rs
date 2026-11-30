@@ -38,11 +38,16 @@ impl Controller {
         ));
         let mut replies = std::collections::HashMap::new();
         let mut all = Vec::new();
+        let mut sources = serde_json::Map::new();
         for (provider, nodes) in providers {
             let proxies: Vec<_> = nodes
                 .iter()
                 .map(|(name, _)| json!({"name": name, "type": "Http"}))
                 .collect();
+            sources.insert(
+                (*provider).into(),
+                json!({"vehicleType": "HTTP", "proxies": proxies}),
+            );
             replies.insert(
                 format!("/providers/proxies/{provider}"),
                 (200, json!({"name": provider, "proxies": proxies})),
@@ -82,6 +87,29 @@ impl Controller {
         if !all.iter().any(|node| node == previous) {
             all.push(previous.to_string());
         }
+
+        replies.extend([
+            ("/version".into(), (200, json!({"version": "mock"}))),
+            ("/configs".into(), (200, json!({"mode": "rule"}))),
+            (
+                "/rules".into(),
+                (200, json!({"rules": [{"type": "Match", "proxy": "Proxy"}]})),
+            ),
+            (
+                "/proxies".into(),
+                (
+                    200,
+                    json!({"proxies": {
+                        "Proxy": {"type":"Selector", "now":previous, "all":all},
+                        "Video": {"type":"Selector", "now":previous, "all":all}
+                    }}),
+                ),
+            ),
+            (
+                "/providers/proxies".into(),
+                (200, json!({"providers": sources})),
+            ),
+        ]);
 
         let url = format!("http://{address}");
         fs::write(
@@ -407,4 +435,47 @@ fn reads_selector_over_unix_control_socket() {
     let output = child.wait_with_output().unwrap();
     fs::remove_file(socket).unwrap();
     assert!(String::from_utf8_lossy(&output.stderr).contains("HTTP 401"));
+}
+
+#[test]
+fn startup_discovers_controller_and_match_group_before_measuring() {
+    let controller = Controller::start(
+        &[
+            ("one", &[("QZ mock slow", Some(80))]),
+            ("two", &[("QZ mock fast", Some(12))]),
+        ],
+        "Old",
+    );
+    let root = controller.path.with_extension("xdg");
+    let dir = root.join("mihomo");
+    fs::create_dir_all(&dir).unwrap();
+    let manual: Value = serde_json::from_slice(&fs::read(&controller.path).unwrap()).unwrap();
+    let address = manual["controller"]
+        .as_str()
+        .unwrap()
+        .trim_start_matches("http://");
+    fs::write(dir.join("config.yaml"), format!("mixed-port: 7897\nexternal-controller-unix: '{}/absent.sock'\nexternal-controller: '{address}' # local API\n",root.display())).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_clash-vpn-change"))
+        .current_dir(&root)
+        .env("XDG_CONFIG_HOME", &root)
+        .env("XDG_DATA_HOME", &root)
+        .env("XDG_STATE_HOME", &root)
+        .env_remove("MIHOMO_SECRET")
+        .args(["--region", "QZ"])
+        .output()
+        .unwrap();
+    fs::remove_dir_all(&root).unwrap();
+    let out = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{out} {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        out.contains(address) && out.contains("Proxy") && out.contains("QZ mock fast"),
+        "{out}"
+    );
+    let requests = controller.requests();
+    assert!(requests.iter().any(|req| req == "GET /version"));
+    assert!(requests.iter().any(|req| req == "PUT /proxies/Proxy"));
 }
