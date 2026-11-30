@@ -60,9 +60,24 @@ impl fmt::Display for ConfigError {
     }
 }
 
-pub fn load(path: &Path, regions: Option<&str>) -> Result<Config, ConfigError> {
-    let contents = fs::read(path).map_err(ConfigError::Read)?;
-    let config: FileConfig = serde_json::from_slice(&contents).map_err(ConfigError::Parse)?;
+pub fn load(path: Option<&Path>, regions: Option<&str>) -> Result<Config, ConfigError> {
+    let config = match path {
+        Some(path) => {
+            let contents = fs::read(path).map_err(ConfigError::Read)?;
+            serde_json::from_slice(&contents).map_err(ConfigError::Parse)?
+        }
+        None => FileConfig {
+            controller: "/tmp/verge/verge-mihomo.sock".into(),
+            group: "节点选择".into(),
+            providers: vec!["节点选择".into()],
+            regions: Vec::new(),
+            node_regions: HashMap::new(),
+            test_url: None,
+            node_timeout_ms: None,
+            round_timeout_ms: None,
+            concurrency: None,
+        },
+    };
     let controller = if Path::new(&config.controller).is_absolute() {
         Controller::Unix(PathBuf::from(config.controller))
     } else {

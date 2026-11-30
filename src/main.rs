@@ -6,14 +6,16 @@ mod selection;
 use std::{env, ffi::OsString, path::PathBuf, process::ExitCode, time::Duration};
 
 const USAGE: &str = "用法
-  clash-vpn-change --config <配置.json> [--region HK,JP] [--interval <秒>]
+  clash-vpn-change [--region HK,JP] [--interval <秒>] [--config <配置.json>]
 
---region 覆盖配置中的地区，传空字符串可不限地区。
+默认通过 /tmp/verge/verge-mihomo.sock 使用「节点选择」。
+--region 指定地区，多个代码用逗号隔开。默认不限地区。
+--config 使用指定配置文件，--region 可覆盖文件中的地区。
 --interval 指定两轮之间的等待时间，省略时只执行一轮。
 如果控制端设置了 secret，通过 MIHOMO_SECRET 提供。";
 
 struct Options {
-    path: PathBuf,
+    path: Option<PathBuf>,
     region: Option<String>,
     interval: Option<Duration>,
 }
@@ -53,7 +55,6 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
             _ => return Err(format!("未知或重复的参数 {argument:?}")),
         }
     }
-    let path = path.ok_or("请通过 --config 指定配置文件")?;
     Ok(Command::Run(Options {
         path,
         region,
@@ -85,7 +86,7 @@ async fn main() -> ExitCode {
 }
 
 async fn run(options: Options) -> ExitCode {
-    let config = match config::load(&options.path, options.region.as_deref()) {
+    let config = match config::load(options.path.as_deref(), options.region.as_deref()) {
         Ok(config) => config,
         Err(error) => {
             eprintln!("{error}");
@@ -122,5 +123,29 @@ async fn run(options: Options) -> ExitCode {
             return status;
         };
         tokio::time::sleep(interval).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runs_with_just_region_and_interval() {
+        let args = ["--region", "HK,JP", "--interval", "300"].map(OsString::from);
+        let Ok(Command::Run(options)) = parse(args.into_iter()) else {
+            panic!("region and interval should be enough to run");
+        };
+        assert_eq!(options.region.as_deref(), Some("HK,JP"));
+        assert_eq!(options.interval, Some(Duration::from_secs(300)));
+        assert!(options.path.is_none());
+        let cfg = config::load(options.path.as_deref(), options.region.as_deref())
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert!(
+            matches!(cfg.controller, config::Controller::Unix(path) if path == std::path::Path::new("/tmp/verge/verge-mihomo.sock"))
+        );
+        assert_eq!(cfg.group, "节点选择");
+        assert_eq!(cfg.providers, ["节点选择"]);
+        assert_eq!(cfg.regions, ["HK".to_owned(), "JP".to_owned()].into());
     }
 }

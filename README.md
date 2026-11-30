@@ -2,19 +2,21 @@
 
 指定地区，让 Clash 自动测延迟并切到最快的可用节点。运行前请先启动 Clash Verge Rev 或 Mihomo，并加载你平时使用的订阅。
 
-## 已有配置，直接运行
+## 日常使用
 
-如果已装好 0.1.1 用户版，并已将配置保存到 `~/.config/clash-vpn-change/config.json`，在任意目录运行下面这条命令即可测速并切换一次：
+从 0.1.2 开始，CLI 内置本机 Clash Verge Rev 的控制套接字 `/tmp/verge/verge-mihomo.sock`，策略组和代理集合均为「节点选择」。在任意目录传入地区即可测速并切换一次：
 
 ```bash
-~/.local/bin/clash-vpn-change --config ~/.config/clash-vpn-change/config.json
+clash-vpn-change --region JP
 ```
 
 要每五分钟重新选一次日本节点：
 
 ```bash
-~/.local/bin/clash-vpn-change --config ~/.config/clash-vpn-change/config.json --region JP --interval 300
+clash-vpn-change --region JP --interval 300
 ```
+
+多个地区用逗号隔开，例如 `--region HK,JP`。使用内置配置时，省略地区表示不限地区。
 
 程序会立即执行第一轮，每轮结束后等待 300 秒。按 **Ctrl+C** 停止。要恢复先前的节点，可在 Clash 的策略组里选回输出中显示的原节点。
 
@@ -22,18 +24,18 @@
 
 ### 1. 安装 CLI
 
-在 Fedora x86_64 上，进入 RPM 所在目录，执行以下命令安装或升级。仓库中的安装包位于 `dist/0.1.1/`。
+在 Fedora x86_64 上，进入 RPM 所在目录，执行以下命令安装或升级。仓库中的安装包位于 `dist/0.1.2/`。
 
 ```bash
-sudo rpm --define '_pkgverify_level digest' -Uvh ./clash-vpn-change-0.1.1-1.x86_64.rpm
+sudo rpm --define '_pkgverify_level digest' -Uvh ./clash-vpn-change-0.1.2-1.x86_64.rpm
 /usr/bin/clash-vpn-change --version
 ```
 
-版本应显示 `clash-vpn-change 0.1.1`。本地 RPM 使用摘要校验。下文使用命令名 `clash-vpn-change`；如果终端找到的是旧版，运行 `type -a clash-vpn-change` 查看路径，改用已安装的 0.1.1 完整路径。
+版本应显示 `clash-vpn-change 0.1.2`。本地 RPM 使用摘要校验。下文使用命令名 `clash-vpn-change`；如果终端找到的是旧版，运行 `type -a clash-vpn-change` 查看路径，改用已安装的 0.1.2 完整路径。
 
-### 2. 创建自己的配置文件
+### 2. 可选：自定义配置
 
-用编辑器打开以下文件。已有配置的用户可以直接编辑原文件。
+日常使用内置配置可直接运行上面的命令。需要使用其他控制器、策略组或代理集合时，创建以下文件，并在运行时用 `--config` 指定它。
 
 ```bash
 mkdir -p ~/.config/clash-vpn-change
@@ -123,10 +125,10 @@ clash-vpn-change --config ~/.config/clash-vpn-change/config.json
 
 ```bash
 # 香港和日本一起测速，选两地中最快的节点
-clash-vpn-change --config ~/.config/clash-vpn-change/config.json --region HK,JP
+clash-vpn-change --region HK,JP
 
 # 本次比较所有地区
-clash-vpn-change --config ~/.config/clash-vpn-change/config.json --region ''
+clash-vpn-change --region ''
 ```
 
 以下字段可按需加到同一份 JSON 配置中。修改配置后，重新启动正在周期运行的 CLI。
