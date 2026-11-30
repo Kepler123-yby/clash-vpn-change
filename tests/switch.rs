@@ -373,3 +373,38 @@ fn latency_from_an_unhealthy_http_response_cannot_win() {
     );
     assert!(String::from_utf8_lossy(&result.stdout).contains("JP good"));
 }
+
+#[test]
+fn reads_selector_over_unix_control_socket() {
+    use std::os::unix::net::UnixListener;
+    use std::process::Stdio;
+    let fixture = Controller::start(&[("one", &[])], "Old");
+    let socket = fixture.path.with_extension("sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    fixture.set_config("controller", json!(socket));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_clash-vpn-change"))
+        .arg("--config")
+        .arg(&fixture.path)
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    while child.try_wait().unwrap().is_none() {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                let mut first = String::new();
+                BufReader::new(&stream).read_line(&mut first).unwrap();
+                assert!(first.starts_with("GET /proxies/Proxy "));
+                stream.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(1))
+            }
+            Err(error) => panic!("{error}"),
+        }
+    }
+    let output = child.wait_with_output().unwrap();
+    fs::remove_file(socket).unwrap();
+    assert!(String::from_utf8_lossy(&output.stderr).contains("HTTP 401"));
+}

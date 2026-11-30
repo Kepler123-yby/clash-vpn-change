@@ -4,7 +4,7 @@ use std::{
     collections::{HashMap, HashSet},
     fmt, fs,
     net::IpAddr,
-    path::Path,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -26,8 +26,14 @@ struct FileConfig {
     concurrency: Option<usize>,
 }
 
+#[derive(Clone)]
+pub enum Controller {
+    Http(Url),
+    Unix(PathBuf),
+}
+
 pub struct Config {
-    pub controller: Url,
+    pub controller: Controller,
     pub group: String,
     pub providers: Vec<String>,
     pub regions: HashSet<String>,
@@ -57,12 +63,15 @@ impl fmt::Display for ConfigError {
 pub fn load(path: &Path, regions: Option<&str>) -> Result<Config, ConfigError> {
     let contents = fs::read(path).map_err(ConfigError::Read)?;
     let config: FileConfig = serde_json::from_slice(&contents).map_err(ConfigError::Parse)?;
-    let controller = Url::parse(&config.controller)
-        .ok()
-        .filter(is_loopback_controller)
-        .ok_or_else(|| {
-            invalid("controller 必须是本机 HTTP 控制地址，例如 http://127.0.0.1:9090")
-        })?;
+    let controller = if Path::new(&config.controller).is_absolute() {
+        Controller::Unix(PathBuf::from(config.controller))
+    } else {
+        let url = Url::parse(&config.controller)
+            .ok()
+            .filter(is_loopback_controller)
+            .ok_or_else(|| invalid("controller 应为本机 HTTP 控制地址或 Unix 套接字的绝对路径"))?;
+        Controller::Http(url)
+    };
     if !is_name(&config.group) {
         return Err(invalid("group 必须是有效的策略组名称"));
     }

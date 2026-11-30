@@ -4,7 +4,7 @@
 
 ## 配置与运行
 
-1. 在 Mihomo 开启本机 HTTP `external-controller`。如果控制端设有 `secret`，运行工具时通过环境变量 `MIHOMO_SECRET` 提供。
+1. 将 `controller` 填为 Mihomo 的本机 HTTP 控制地址，或 `external-controller-unix` 的绝对路径。Clash Verge Rev 用户可直接填写 `/tmp/verge/verge-mihomo.sock`。如果 HTTP 控制端设有 `secret`，运行工具时通过环境变量 `MIHOMO_SECRET` 提供。
 2. 让实际承接流量的 `select` 策略组通过 `use` 直接引用所有参与比较的 `proxy-provider`。节点名称须在订阅及策略组的其他成员中全局唯一，订阅之间可用 Mihomo 的 `override.additional-prefix` 区分同名节点。含字面 `%xx`（如 `%20`）的名称需要先重命名，以免 Mihomo 将它解码成其他节点名。
 3. 安装 RPM 后，复制示例配置并填写 controller、策略组名称和订阅名称。配置里的订阅顺序用于延迟相同时取舍。
 

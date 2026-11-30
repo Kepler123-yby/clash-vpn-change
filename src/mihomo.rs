@@ -1,3 +1,4 @@
+use crate::config::Controller;
 use reqwest::{header, Client, RequestBuilder, StatusCode, Url};
 use serde::{de::DeserializeOwned, Deserialize};
 use std::{collections::HashMap, fmt, time::Duration};
@@ -79,7 +80,18 @@ impl From<reqwest::Error> for ApiError {
 }
 
 impl Mihomo {
-    pub fn new(base: Url, secret: Option<String>) -> Result<Self, ApiError> {
+    pub fn new(controller: Controller, secret: Option<String>) -> Result<Self, ApiError> {
+        let builder = Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none());
+        let (base, builder) = match controller {
+            Controller::Http(url) => (url, builder),
+            Controller::Unix(path) => {
+                let origin = Url::parse("http://localhost")
+                    .map_err(|_| ApiError::Response("本机 HTTP 请求地址无效"))?;
+                (origin, builder.unix_socket(path))
+            }
+        };
         let mut headers = header::HeaderMap::new();
         if let Some(secret) = secret.filter(|secret| !secret.is_empty()) {
             let mut value = header::HeaderValue::from_str(&format!("Bearer {secret}"))
@@ -87,11 +99,7 @@ impl Mihomo {
             value.set_sensitive(true);
             headers.insert(header::AUTHORIZATION, value);
         }
-        let client = Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .default_headers(headers)
-            .build()?;
+        let client = builder.default_headers(headers).build()?;
         Ok(Self { client, base })
     }
 
