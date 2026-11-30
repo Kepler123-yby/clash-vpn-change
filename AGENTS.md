@@ -103,6 +103,15 @@
 - 临时文件集中放（`tests/tmp/` 或 `/tmp`），命名前缀 `scratch_`。
 - 测完报告：用例、结果、结论；确认后才删。
 
+## Rust 约定
+
+- 项目为 cargo 工程，edition 2021；源码在 `src/`，测试在 `tests/` + `#[cfg(test)]`。
+- **自检三道关**（code 模式算完成的最低线）：`cargo fmt` → `cargo clippy --all-targets -- -D warnings` → `cargo test`，全绿才提交。
+- 错误处理：库/内部用 `thiserror` 或自定义 enum，二进制入口允许 `anyhow`；**不用 `unwrap()`/`expect()` 处理可预期错误**，不靠 `panic!` 做流程控制。
+- 禁用 `unsafe`，除非讲明必要性并获准。
+- 新增第三方 crate（如 HTTP 客户端、异步运行时、序列化）必须**先报名字与理由**再引入，不静默加依赖。
+- 命名/模块遵循 rustfmt 与 clippy 默认风格，不手动对齐、不写无关格式化 diff。
+
 ## 技能选用（每个模式都要先做）
 
 技能库：`/home/kepler/.codex/skills/<name>/SKILL.md`（需读取绝对路径，不在默认加载目录）。
@@ -123,8 +132,9 @@
 ## 项目速览（AI 必读）
 
 - 目标：根据当前 VPN / 代理的测速情况，智能选择最快的代理节点；支持**地区限定**（硬过滤，先筛地区再测速选优）。
-- 现状：仅有 README / LICENSE，实现未开始；动手前先确认技术栈与入口。
-- 待补：技术栈、目录结构、运行与测试命令 —— 由用户确认后填入，禁止 AI 臆造。
+- 语言：**Rust**（edition 2021，cargo 工程）。
+- 现状：仅有 README / LICENSE / AGENTS.md / docs，实现未开始；动手前先确认入口与依赖。
+- 待补：目录结构、运行与发布方式 —— 由用户确认后填入，禁止 AI 臆造。
 
 ## 汇报格式（每次结束）
 
