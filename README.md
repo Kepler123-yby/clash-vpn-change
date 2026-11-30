@@ -26,7 +26,19 @@
 - 语言：**Rust**（edition 2021，cargo 工程）。
 - 质量门禁：`cargo fmt` / `cargo clippy --all-targets -- -D warnings` / `cargo test` 全绿。
 
+## 发布形态
+
+交付物是可直接下载安装运行的程序包，按当前系统决定目标：
+
+| 系统 | 产物  | 打包工具            |
+| ---- | ----- | ------------------- |
+| Linux（Fedora / RHEL 系） | `.rpm` | `rpmbuild` / `cargo-generate-rpm` |
+| macOS | `.dmg` | `hdiutil`（仅 macOS 可构建） |
+
+产物名 `clash-vpn-change-<version>-1.<arch>.rpm`，安装后命令为 `clash-vpn-change`，落在 `/usr/bin/`。
+
 ## 待补充
 
 - 目录结构、运行/发布命令（实现未开始，待确认后填入）。
 - 依赖选型（HTTP 客户端、异步运行时、序列化）：引入前先报名字与理由。
+- Rust 工具链与打包依赖尚未安装，需先确认再装。
