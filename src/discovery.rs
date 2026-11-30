@@ -9,7 +9,6 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
     io::{self, IsTerminal, Write},
     path::PathBuf,
-    process::Command,
 };
 
 #[derive(Deserialize)]
@@ -57,31 +56,13 @@ async fn verify(api: &Mihomo) -> Result<(), ApiError> {
 }
 
 async fn connect(secret: Option<&str>) -> Result<(String, Mihomo), String> {
-    let output = Command::new("/bin/bash")
-        .args([
-            "--noprofile",
-            "--norc",
-            "-c",
-            include_str!("../scripts/discover.sh"),
-        ])
-        .env_remove("BASH_ENV")
-        .env_remove("SHELLOPTS")
-        .env_remove("BASHOPTS")
-        .output()
-        .map_err(|e| format!("无法启动环境检查脚本，请检查 /bin/bash（{e}）"))?;
-    if !output.status.success() {
-        return Err("启动环境检查失败，请用 --config 指定控制器".into());
-    }
-    let mut fields = output.stdout.split(|&b| b == 0);
     let mut errors = Vec::new();
     let mut unauthorized = false;
-    while let (Some(source), Some(raw), Some(key)) = (fields.next(), fields.next(), fields.next()) {
-        if source == b"fallback" && unauthorized {
+    for candidate in crate::profile::candidates() {
+        if candidate.fallback && unauthorized {
             break;
         }
-        let Ok(address) = std::str::from_utf8(raw) else {
-            continue;
-        };
+        let address = candidate.address.as_str();
         let Ok(controller) = config::controller(address) else {
             errors.push("运行配置中的控制地址无效，请指定本机回环地址".into());
             continue;
@@ -94,7 +75,7 @@ async fn connect(secret: Option<&str>) -> Result<(String, Mihomo), String> {
         ) && matches!(controller, Controller::Http(_))
         {
             if let Some(token) = secret
-                .or_else(|| std::str::from_utf8(key).ok())
+                .or(Some(candidate.secret.as_str()))
                 .filter(|s| !s.is_empty())
             {
                 api = Mihomo::new(controller, Some(token.into())).map_err(|e| e.to_string())?;

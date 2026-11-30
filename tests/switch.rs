@@ -9,6 +9,14 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+// Release checks run the same fixtures against a binary extracted from the archive.
+fn cli() -> Command {
+    Command::new(
+        std::env::var_os("CLASH_VPN_CHANGE_TEST_BINARY")
+            .unwrap_or_else(|| env!("CARGO_BIN_EXE_clash-vpn-change").into()),
+    )
+}
+
 type Provider<'a> = (&'a str, &'a [(&'a str, Option<u16>)]);
 
 struct Controller {
@@ -187,7 +195,7 @@ impl Controller {
     }
 
     fn run(&self, regions: &str) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_clash-vpn-change"))
+        cli()
             .arg("--config")
             .arg(&self.path)
             .args(["--region", regions])
@@ -411,7 +419,7 @@ fn reads_selector_over_unix_control_socket() {
     let listener = UnixListener::bind(&socket).unwrap();
     listener.set_nonblocking(true).unwrap();
     fixture.set_config("controller", json!(socket));
-    let mut child = Command::new(env!("CARGO_BIN_EXE_clash-vpn-change"))
+    let mut child = cli()
         .arg("--config")
         .arg(&fixture.path)
         .stderr(Stdio::piped())
@@ -455,7 +463,7 @@ fn startup_discovers_controller_and_match_group_before_measuring() {
         .unwrap()
         .trim_start_matches("http://");
     fs::write(dir.join("config.yaml"), format!("mixed-port: 7897\nexternal-controller-unix: '{}/absent.sock'\nexternal-controller: '{address}' # local API\n",root.display())).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_clash-vpn-change"))
+    let output = cli()
         .current_dir(&root)
         .env("XDG_CONFIG_HOME", &root)
         .env("XDG_DATA_HOME", &root)

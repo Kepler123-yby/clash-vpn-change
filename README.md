@@ -24,14 +24,37 @@ clash-vpn-change --region JP --interval 300
 
 ### 1. 安装 CLI
 
-在 Fedora x86_64 上，取得 `clash-vpn-change-0.1.3-1.x86_64.rpm` 后，在安装包所在目录运行：
+**通用 Linux 版**提供 x86_64 和 ARM64 两种架构，运行前请启动本机 Mihomo 或 Clash Verge Rev。先运行 `uname -m`，按结果下载对应压缩包：
 
-```bash
-sudo rpm --define '_pkgverify_level digest' -Uvh ./clash-vpn-change-0.1.3-1.x86_64.rpm
-clash-vpn-change --version
+| `uname -m` | 下载文件 |
+| --- | --- |
+| `x86_64` | `clash-vpn-change-linux-x86_64.tar.gz` |
+| `aarch64` 或 `arm64` | `clash-vpn-change-linux-arm64.tar.gz` |
+
+在下载目录解压，下例为 x86_64。ARM64 用户将第一行的文件名换成表中对应的名称。
+
+```sh
+tar -xzf clash-vpn-change-linux-x86_64.tar.gz
+./clash-vpn-change --version
+./clash-vpn-change --region JP --interval 300
 ```
 
-版本应显示 `clash-vpn-change 0.1.3`。本地 RPM 使用摘要校验。下文使用命令名 `clash-vpn-change`；如果终端找到的是旧版，运行 `type -a clash-vpn-change` 查看路径，可直接运行 `/usr/bin/clash-vpn-change`。
+要在任意目录使用下文的短命令，可把程序装到个人目录。升级时停止正在运行的 CLI，解压新版后再次执行安装命令。
+
+```sh
+mkdir -p "$HOME/.local/bin"
+install -m 755 clash-vpn-change "$HOME/.local/bin/clash-vpn-change"
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+**RPM 版**供 x86_64 用户通过系统包管理器安装或升级。在安装包所在目录运行：
+
+```sh
+sudo rpm --define '_pkgverify_level digest' -Uvh ./clash-vpn-change-0.1.4-1.x86_64.rpm
+/usr/bin/clash-vpn-change --version
+```
+
+两个版本都应显示 `clash-vpn-change 0.1.4`。如果终端仍显示旧版本，用 `command -v clash-vpn-change` 查看当前执行的文件。卸载个人安装用 `rm "$HOME/.local/bin/clash-vpn-change"`，卸载 RPM 用 `sudo rpm -e clash-vpn-change`。
 
 ### 2. 首次运行
 
@@ -149,7 +172,7 @@ clash-vpn-change --region ''
 
 ## 地区命令速查
 
-安装 0.1.3 后，在任意目录运行下表中的命令。每轮结束后等待 300 秒。只想运行一次时，省略 `--interval 300`。
+安装 0.1.4 后，在任意目录运行下表中的命令。每轮结束后等待 300 秒。只想运行一次时，省略 `--interval 300`。
 
 | 地区 | `--region` 代码 | 每 5 分钟选一次 |
 | --- | --- | --- |

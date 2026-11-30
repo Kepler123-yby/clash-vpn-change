@@ -1,6 +1,7 @@
 mod config;
 mod discovery;
 mod mihomo;
+mod profile;
 mod regions;
 mod selection;
 

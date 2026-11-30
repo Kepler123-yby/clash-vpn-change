@@ -5,7 +5,6 @@ Version:        %{app_version}
 Release:        1
 Summary:        Region-filtered proxy selection for Mihomo
 License:        MIT
-Requires:       /bin/bash
 Source0:        clash-vpn-change
 Source1:        LICENSE
 Source2:        config.example.json
