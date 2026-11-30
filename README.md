@@ -41,7 +41,9 @@ clash-vpn-change --region JP --interval 300
 - 单节点最多测 3 秒，一份订阅内的所有代理集合共用 10 秒，一轮内所有订阅累计最多测 30 秒。每个请求取这三项的剩余最小值。Verge 的重载、恢复和节点写入另计。
 - 预算用尽仍有地区候选未测完时，保留本轮开始时的选择。密钥错误、策略组不可读或节点重名时，终端会报告原因。
 - 已设置 `--interval` 时，启动阶段连接失败也会按间隔重试。自动模式每轮重新识别运行配置，可跟随你手动更换的订阅。
-- 中途退出后，下次自动运行会读取恢复记录，给正在生效的切换最多 35 秒，再尝试恢复。轮换会一并应用各订阅的路由规则；要固定配置，可用 `--config`。
+- 切换和回滚都给 Verge 托盘留出至少半秒的操作间隔。轮换会应用各订阅的路由规则；要固定配置，可用 `--config`。
+- 按 Ctrl+C 中断后，再次运行原命令即可。程序立即核对未完成的切换，沿用上次操作剩余的 35 秒确认时间。确认原订阅和节点已恢复后，会自动清理记录。
+- 看到「恢复待确认」时，按提示打开 Verge 托盘的「订阅」菜单，选定一份订阅。周期模式会在后续检查中识别新的选择。若已手动选中第三份订阅，程序会保留它。
 - 独立 Mihomo 和无可用 Verge 托盘的环境仍可测当前配置内的节点。跨订阅轮换需要可访问的桌面托盘和可写的用户状态目录。
 
 ## 首次安装和配置
@@ -74,11 +76,11 @@ export PATH="$HOME/.local/bin:$PATH"
 **RPM 版**供 x86_64 用户通过系统包管理器安装或升级。在安装包所在目录运行：
 
 ```sh
-sudo rpm --define '_pkgverify_level digest' -Uvh ./clash-vpn-change-0.1.6-1.x86_64.rpm
+sudo rpm --define '_pkgverify_level digest' -Uvh ./clash-vpn-change-0.1.7-1.x86_64.rpm
 /usr/bin/clash-vpn-change --version
 ```
 
-两个版本都应显示 `clash-vpn-change 0.1.6`。如果终端仍显示旧版本，用 `command -v clash-vpn-change` 查看当前执行的文件。卸载个人安装用 `rm "$HOME/.local/bin/clash-vpn-change"`，卸载 RPM 用 `sudo rpm -e clash-vpn-change`。
+两个版本都应显示 `clash-vpn-change 0.1.7`。如果终端仍显示旧版本，用 `command -v clash-vpn-change` 查看当前执行的文件。卸载个人安装用 `rm "$HOME/.local/bin/clash-vpn-change"`，卸载 RPM 用 `sudo rpm -e clash-vpn-change`。
 
 ### 2. 首次运行
 
@@ -196,7 +198,7 @@ clash-vpn-change --region ''
 
 ## 地区命令速查
 
-安装 0.1.6 后，在任意目录运行下表中的命令。每轮结束后等待 300 秒。只想运行一次时，省略 `--interval 300`。
+安装 0.1.7 后，在任意目录运行下表中的命令。每轮结束后等待 300 秒。只想运行一次时，省略 `--interval 300`。
 
 | 地区 | `--region` 代码 | 每 5 分钟选一次 |
 | --- | --- | --- |

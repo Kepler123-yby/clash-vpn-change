@@ -9,6 +9,8 @@ case " $* " in
         echo '{"type":"o","data":"/MenuBar"}' ;;
     *" :1.4 /MenuBar com.canonical.dbusmenu GetLayout "*)
         read -r generation < generation
+        if [ "$generation" = 3 ] && [ -f hold-rollback-confirmation ]; then exit 1; fi
+        if [ -f count-layouts ]; then printf '.\n' >> layout-reads; fi
         if [ -f manual-before-click ]; then
             count=0
             if [ -f layouts ]; then read -r count < layouts; fi
@@ -46,6 +48,18 @@ case " $* " in
             "4 "*" isvu 41 clicked i 0 0") active=1 ;;
             *) echo "Unknown profile ID for menu generation $generation" >&2; exit 1 ;;
         esac
+        if [ -f debounce ]; then
+            # /proc/uptime is monotonic and has centisecond precision on Linux.
+            read -r uptime idle < /proc/uptime
+            seconds=${uptime%.*}
+            hundredths=${uptime#*.}
+            now=$((seconds * 1000 + (1$hundredths - 100) * 10))
+            previous=0
+            if [ -f last-event ]; then read -r previous < last-event; fi
+            printf '%s\n' "$now" >> event-times
+            if [ "$((now - previous))" -lt 300 ]; then exit 0; fi
+            printf '%s\n' "$now" > last-event
+        fi
         if [ "$active" = 4 ] && [ -f slow-reload ]; then /bin/sleep 4; fi
         printf '%s\n' "$active" >> events
         printf '%s\n' "$((generation + 1))" > generation

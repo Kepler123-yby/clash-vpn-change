@@ -7,6 +7,8 @@ use std::process::{Child, Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+const BACKUP_HEALTHCHECK: &str = "/providers/proxies/source/JP%20backup/healthcheck";
+
 // Only the scratch busctl can be found on PATH. Its Event updates the running
 // profile just as Verge does; each profile can expose a different controller.
 struct Tray {
@@ -29,6 +31,10 @@ fn layout(generation: i32, active: i32) -> Value {
 }
 
 fn profile_layout(generation: i32, active: i32, count: i32) -> Value {
+    checked_layout(generation, &[active], count)
+}
+
+fn checked_layout(generation: i32, checked: &[i32], count: i32) -> Value {
     let item = |id, label, children| {
         json!({
             "type": "(ia{sv}av)", "data": [id, label, children]
@@ -47,7 +53,7 @@ fn profile_layout(generation: i32, active: i32, count: i32) -> Value {
                 generation * 10 + id,
                 json!({
                     "label": string(name), "toggle-type": string("checkmark"),
-                    "toggle-state": {"type":"i", "data":i32::from(id == active)}
+                    "toggle-state": {"type":"i", "data":i32::from(checked.contains(&id))}
                 }),
                 json!([]),
             )
@@ -118,6 +124,56 @@ impl Tray {
     fn events(&self) -> String {
         fs::read_to_string(self.root.join("events")).unwrap()
     }
+
+    fn record(&self) -> PathBuf {
+        self.root.join("clash-vpn-change/verge-recovery.json")
+    }
+
+    fn legacy_record(&self, from: &str, target: &str, age: Duration) {
+        let record = self.record();
+        fs::create_dir_all(record.parent().unwrap()).unwrap();
+        let saved = json!({"original":"Subscription A","group":"Proxy","node":"JP saved",
+                           "from":from,"target":target});
+        fs::write(&record, saved.to_string()).unwrap();
+        fs::File::open(record)
+            .unwrap()
+            .set_modified(SystemTime::now() - age)
+            .unwrap();
+    }
+
+    fn set_checks(&self, generation: i32, checked: &[i32]) {
+        let menu = checked_layout(generation, checked, 3);
+        let tmp = self.root.join("new-menu");
+        fs::write(&tmp, format!("{menu}\n")).unwrap();
+        fs::rename(tmp, self.root.join(format!("menu{generation}"))).unwrap();
+    }
+
+    fn start(&self) -> Child {
+        self.command()
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    }
+
+    fn layout_reads(&self) -> usize {
+        fs::read_to_string(self.root.join("layout-reads"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    }
+
+    fn assert_two_spaced_events(&self) {
+        let times: Vec<u64> = fs::read_to_string(self.root.join("event-times"))
+            .unwrap_or_default()
+            .lines()
+            .map(|t| t.parse().unwrap())
+            .collect();
+        assert!(
+            times.len() == 2 && times[1] - times[0] >= 500,
+            "Event times {times:?}"
+        );
+    }
 }
 
 impl Drop for Tray {
@@ -136,7 +192,7 @@ fn log(output: &Output) -> String {
     )
 }
 
-fn wait_for(condition: impl Fn() -> bool) -> bool {
+fn wait_for(mut condition: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + Duration::from_secs(6);
     while Instant::now() < deadline {
         if condition() {
@@ -145,6 +201,26 @@ fn wait_for(condition: impl Fn() -> bool) -> bool {
         thread::sleep(Duration::from_millis(20));
     }
     false
+}
+
+// Bound a one-shot command so a renewed 35-second wait fails promptly.
+fn finish(mut child: Child) -> Output {
+    if !wait_for(|| child.try_wait().unwrap().is_some()) {
+        let _ = child.kill();
+    }
+    child.wait_with_output().unwrap()
+}
+
+fn fast_failure_controllers() -> (Controller, Controller, Controller) {
+    let first = Controller::start(&[("source", &[("JP saved", None)])], "JP saved");
+    let backup = Controller::with_response(
+        &[("source", &[("JP backup", Some(1))])],
+        "Other",
+        None,
+        Some((BACKUP_HEALTHCHECK, 503)),
+    );
+    let restored = Controller::start(&[("source", &[("JP saved", Some(1))])], "Reset");
+    (first, backup, restored)
 }
 
 #[test]
@@ -169,6 +245,206 @@ fn exhausted_and_region_empty_profiles_both_try_the_next_subscription() {
             .chain(&second.requests())
             .any(|r| r.contains("US%20") && r.contains("healthcheck")));
     }
+}
+
+#[test]
+fn fast_503_on_trial_spaces_tray_events_and_restores_profile_and_node() {
+    let (first, backup, restored) = fast_failure_controllers();
+    let tray = Tray::new(&first, &backup, &restored);
+    fs::write(tray.root.join("debounce"), "").unwrap();
+    let result = finish(tray.start());
+    tray.assert_two_spaced_events();
+    assert!(
+        !result.status.success() && log(&result).contains("503"),
+        "{}",
+        log(&result)
+    );
+    assert_eq!(tray.events(), "2\n1\n");
+    assert_eq!(*restored.selected.lock().unwrap(), "JP saved");
+    assert!(!tray.record().exists());
+}
+
+#[test]
+fn interruption_on_either_side_of_rollback_event_restores_the_saved_node() {
+    for after_event in [false, true] {
+        let (first, backup, restored) = fast_failure_controllers();
+        let tray = Tray::new(&first, &backup, &restored);
+        let hold = tray.root.join("hold-rollback-confirmation");
+        fs::write(&hold, "").unwrap();
+        fs::write(tray.root.join("debounce"), "").unwrap();
+        let mut child = tray.start();
+        let reached = wait_for(|| {
+            if after_event {
+                tray.events() == "2\n1\n"
+            } else {
+                backup
+                    .requests()
+                    .iter()
+                    .any(|r| r.contains(BACKUP_HEALTHCHECK))
+            }
+        });
+        let _ = child.kill();
+        let output = child.wait_with_output().unwrap();
+        assert!(reached && tray.record().exists(), "{}", log(&output));
+        assert_eq!(tray.events(), if after_event { "2\n1\n" } else { "2\n" });
+        fs::remove_file(hold).unwrap();
+        let restarted = finish(tray.start());
+        assert!(restarted.status.success(), "{}", log(&restarted));
+        assert_eq!(tray.events(), "2\n1\n");
+        assert_eq!(*restored.selected.lock().unwrap(), "JP saved");
+        assert!(!tray.record().exists());
+        tray.assert_two_spaced_events();
+    }
+}
+
+#[test]
+fn third_profile_selected_during_rollback_cooldown_is_preserved() {
+    let (first, backup, restored) = fast_failure_controllers();
+    let tray = Tray::new(&first, &backup, &restored);
+    tray.set_checks(2, &[2]);
+    let child = tray.start();
+    let checked = wait_for(|| {
+        backup
+            .requests()
+            .iter()
+            .any(|r| r.contains(BACKUP_HEALTHCHECK))
+    });
+    thread::sleep(Duration::from_millis(120));
+    tray.set_checks(2, &[3]);
+    let result = finish(child);
+    assert!(checked && !result.status.success(), "{}", log(&result));
+    assert_eq!(tray.events(), "2\n", "{}", log(&result));
+    assert!(restored.requests().is_empty() && !tray.record().exists());
+}
+
+#[test]
+fn fresh_legacy_record_waits_for_a_rebuilt_tray_even_if_the_shared_node_matches() {
+    let saved = Controller::start(&[("source", &[("JP saved", Some(1))])], "JP saved");
+    let tray = Tray::new(&saved, &saved, &saved);
+    tray.legacy_record("Subscription B", "Subscription A", Duration::ZERO);
+    fs::write(tray.root.join("count-layouts"), "").unwrap();
+    let child = tray.start();
+    let polled = wait_for(|| tray.layout_reads() >= 3);
+    let stayed_pending = tray.record().exists() && tray.events().is_empty();
+    fs::write(tray.root.join("generation"), "3\n").unwrap();
+    let result = finish(child);
+    assert!(polled && stayed_pending, "{}", log(&result));
+    assert!(result.status.success(), "{}", log(&result));
+    assert!(!tray.record().exists() && tray.events().is_empty());
+    assert!(!saved.requests().iter().any(|r| r.starts_with("PUT ")));
+}
+
+#[test]
+fn restarts_share_the_original_legacy_deadline_while_a_rollback_may_be_in_flight() {
+    let (first, backup, restored) = fast_failure_controllers();
+    let tray = Tray::new(&first, &backup, &restored);
+    fs::write(tray.root.join("generation"), "2\n").unwrap();
+    let seeded = Instant::now();
+    tray.legacy_record("Subscription B", "Subscription A", Duration::from_secs(32));
+    fs::write(tray.root.join("count-layouts"), "").unwrap();
+    for _ in 0..2 {
+        let mut child = tray.start();
+        thread::sleep(Duration::from_millis(450));
+        let _ = child.kill();
+        let _ = child.wait().unwrap();
+        assert!(tray.events().is_empty() && tray.record().exists());
+    }
+    assert!(tray.layout_reads() >= 2, "新进程未立即读取托盘");
+    let restarted = finish(tray.start());
+    assert!(restarted.status.success(), "{}", log(&restarted));
+    assert!(seeded.elapsed() >= Duration::from_secs(3));
+    assert_eq!(tray.events(), "1\n");
+    assert_eq!(*restored.selected.lock().unwrap(), "JP saved");
+    assert!(!tray.record().exists());
+}
+
+#[test]
+fn recovery_polls_through_zero_and_double_checks_before_restoring() {
+    let saved = Controller::start(&[("source", &[("JP saved", Some(1))])], "JP saved");
+    let tray = Tray::new(&saved, &saved, &saved);
+    tray.legacy_record("Subscription B", "Subscription A", Duration::ZERO);
+    tray.set_checks(1, &[]);
+    fs::write(tray.root.join("count-layouts"), "").unwrap();
+    let child = tray.start();
+    let saw_empty = wait_for(|| tray.layout_reads() >= 2);
+    tray.set_checks(1, &[1, 2]);
+    let prior = tray.layout_reads();
+    let saw_both = wait_for(|| tray.layout_reads() >= prior + 2);
+    fs::write(tray.root.join("generation"), "3\n").unwrap();
+    let result = finish(child);
+    assert!(
+        saw_empty && saw_both && result.status.success(),
+        "{}",
+        log(&result)
+    );
+    assert!(tray.events().is_empty() && !tray.record().exists());
+}
+
+#[test]
+fn startup_rediscovers_controller_after_double_check_resolves_to_another_profile() {
+    let b = Controller::start(&[("source", &[("JP B", Some(1))])], "B previous");
+    let a = Controller::start(&[("source", &[("JP A", Some(1))])], "A previous");
+    let tray = Tray::new(&b, &b, &a);
+    tray.set_checks(1, &[1, 2]);
+    fs::write(tray.root.join("count-layouts"), "").unwrap();
+    let child = tray.start();
+    let pending = wait_for(|| tray.layout_reads() >= 2);
+    fs::write(
+        &tray.yaml,
+        format!("external-controller: {}\n", address(&a)),
+    )
+    .unwrap();
+    tray.set_checks(1, &[1]);
+    let result = finish(child);
+    assert!(pending && result.status.success(), "{}", log(&result));
+    assert_eq!(*a.selected.lock().unwrap(), "JP A");
+    assert!(!b.requests().iter().any(|r| r.starts_with("PUT ")));
+    assert!(tray.events().is_empty());
+}
+
+#[test]
+fn interval_reports_expired_ambiguous_checks_only_when_the_checked_set_changes() {
+    let saved = Controller::start(&[("source", &[("JP saved", Some(1))])], "JP saved");
+    let tray = Tray::new(&saved, &saved, &saved);
+    tray.legacy_record("Subscription A", "Subscription B", Duration::from_secs(40));
+    tray.set_checks(1, &[1, 2]);
+    let path = tray.root.join("diagnostic");
+    let mut child = tray
+        .command()
+        .args(["--interval", "1"])
+        .stdout(Stdio::null())
+        .stderr(fs::File::create(&path).unwrap())
+        .spawn()
+        .unwrap();
+    let read = || fs::read_to_string(&path).unwrap();
+    let started = wait_for(|| read().ends_with('\n'));
+    let first = read();
+    thread::sleep(Duration::from_millis(1250));
+    let repeated = read();
+    tray.set_checks(1, &[]);
+    let changed = wait_for(|| read().len() > repeated.len());
+    let second = read();
+    thread::sleep(Duration::from_millis(1250));
+    let _ = child.kill();
+    let _ = child.wait().unwrap();
+    assert!(started && changed, "{second}");
+    assert_eq!(first, repeated);
+    assert_eq!(second, read());
+    assert!(
+        first.matches("Subscription A").count() >= 2
+            && first.matches("Subscription B").count() >= 2
+            && first.contains("Verge"),
+        "{first}"
+    );
+    let empty = &second[repeated.len()..];
+    assert!(
+        empty.contains("Subscription A")
+            && empty.contains("Subscription B")
+            && empty.contains("Verge"),
+        "{empty}"
+    );
+    assert!(tray.record().exists() && tray.events().is_empty());
+    assert!(!saved.requests().iter().any(|r| r.starts_with("PUT ")));
 }
 
 #[test]

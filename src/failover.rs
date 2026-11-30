@@ -2,7 +2,7 @@ use crate::{
     config::{is_name, Config, APPLY_BUDGET},
     discovery::{self, Endpoint},
     profile, selection,
-    verge::{ActivationError, Menu, Tray},
+    verge::{ActivationError, Click, Menu, Tray, RELOAD_WINDOW},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -11,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use tokio::time::Instant;
 
 // The record is written before a desktop action, so a killed process can
 // recover on its next automatic run. It contains no profile URLs or secrets.
@@ -21,6 +22,8 @@ struct Recovery {
     node: String,
     from: String,
     target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    click: Option<Click>,
 }
 
 struct Transaction {
@@ -77,13 +80,37 @@ impl Transaction {
         Ok("检测到订阅已由其他操作修改，已保留手动选择".into())
     }
 
+    fn deadline(&self) -> Result<Instant, String> {
+        let modified = fs::metadata(&self.record)
+            .and_then(|m| m.modified())
+            .map_err(|e| format!("无法读取订阅恢复记录时间（{e}）"))?;
+        Ok(Instant::now() + RELOAD_WINDOW.saturating_sub(modified.elapsed().unwrap_or_default()))
+    }
+
     async fn restore(
         &self,
         tray: &Tray,
         r: &Recovery,
         secret: Option<&str>,
     ) -> Result<String, String> {
-        let current = tray.menu().await?.current;
+        let deadline = self.deadline()?;
+        let current = tray
+            .recovery_current(&r.from, &r.target, r.click.as_ref(), deadline)
+            .await
+            .map_err(|e| {
+                format!(
+                    "恢复待确认：原订阅 {:?}，目标订阅 {:?}；{e}",
+                    r.original, r.target
+                )
+            })?;
+        if current == r.target && r.from != r.target {
+            // A later return to the old source is now a manual change, including
+            // if the process stops again during node verification.
+            let mut confirmed = r.clone();
+            confirmed.from.clone_from(&confirmed.target);
+            confirmed.click = None;
+            self.save(&confirmed)?;
+        }
         if current == r.original && r.target != r.original {
             self.clear()?;
             return Ok(format!(
@@ -99,10 +126,17 @@ impl Transaction {
             intent.from.clone_from(&current);
             intent.target.clone_from(&r.original);
             match tray
-                .activate(&current, &r.original, || self.save(&intent))
+                .activate(&current, &r.original, deadline, |click| {
+                    intent.click = Some(click);
+                    self.save(&intent)
+                })
                 .await
             {
-                Ok(()) => (),
+                Ok(()) => {
+                    intent.from.clone_from(&intent.target);
+                    intent.click = None;
+                    self.save(&intent)?;
+                }
                 Err(ActivationError::Changed) => return Err(self.preserve_manual_choice()?),
                 Err(ActivationError::Failed(e)) => return Err(e),
             }
@@ -149,12 +183,6 @@ async fn require_current(tray: &Tray, name: &str) -> Result<(), String> {
         return Err("当前订阅在测速期间发生变化".into());
     }
     Ok(())
-}
-
-async fn snapshot() -> Result<(Tray, Menu), String> {
-    let tray = Tray::discover().await?;
-    let menu = tray.menu().await?;
-    Ok((tray, menu))
 }
 
 struct Trial<'a> {
@@ -207,6 +235,7 @@ impl Trial<'_> {
             node: node.into(),
             from: menu.current.clone(),
             target: String::new(),
+            click: None,
         };
         let mut reason = "所有订阅均无可用的指定地区节点".to_string();
         for name in menu.profiles.into_iter().filter(|n| n != &menu.current) {
@@ -218,7 +247,16 @@ impl Trial<'_> {
             eprintln!("尝试从订阅 {:?} 切换到 {:?}", r.from, r.target);
             match self
                 .tray
-                .activate(&r.from, &r.target, || self.transaction.save(&r))
+                .activate(
+                    &r.from,
+                    &r.target,
+                    Instant::now() + RELOAD_WINDOW,
+                    |click| {
+                        let mut intent = r.clone();
+                        intent.click = Some(click);
+                        self.transaction.save(&intent)
+                    },
+                )
                 .await
             {
                 Err(ActivationError::Changed) => {
@@ -270,6 +308,7 @@ impl Trial<'_> {
 pub enum AutoError {
     Setup(String),
     Round(String),
+    Recovery(String),
 }
 
 impl From<String> for AutoError {
@@ -287,20 +326,11 @@ pub async fn automatic(regions: Option<&str>, secret: Option<&str>) -> Result<St
     {
         let tx = Transaction::lock(dir)?;
         if let Some(record) = tx.load()? {
-            // A desktop Event submitted just before exit can still be reloading
-            // the core. Allow Verge its 30 s timeout before undoing the trial.
-            let age = fs::metadata(&tx.record)
-                .and_then(|m| m.modified())
-                .map_err(|e| e.to_string())?
-                .elapsed()
-                .unwrap_or_default();
-            let remaining = Duration::from_secs(35).saturating_sub(age);
-            if record.from != record.target && !remaining.is_zero() {
-                eprintln!("发现未结束的订阅切换，等待 Verge 完成重载后恢复");
-                tokio::time::sleep(remaining).await;
-            }
-            let tray = Tray::discover().await?;
-            let result = tx.restore(&tray, &record, secret).await?;
+            let tray = Tray::discover().await.map_err(AutoError::Recovery)?;
+            let result = tx
+                .restore(&tray, &record, secret)
+                .await
+                .map_err(AutoError::Recovery)?;
             eprintln!("上次切换中断，{result}");
         }
     }
@@ -315,7 +345,14 @@ pub async fn automatic(regions: Option<&str>, secret: Option<&str>) -> Result<St
 
     // The tray is optional for a healthy subscription. Snapshot its active
     // selection before measuring, and never rotate when its identity is unknown.
-    let desktop = snapshot().await;
+    let desktop = match Tray::discover().await {
+        Ok(tray) => tray
+            .initial_menu()
+            .await
+            .map_err(AutoError::Recovery)?
+            .map(|menu| (tray, menu)),
+        Err(reason) => Err(reason),
+    };
     let transaction = match (&desktop, &dir) {
         (Ok((_, menu)), Some(dir)) if menu.profiles.len() > 1 => {
             let tx = Transaction::lock(dir)?;
@@ -325,6 +362,12 @@ pub async fn automatic(regions: Option<&str>, secret: Option<&str>) -> Result<St
             Some(tx)
         }
         _ => None,
+    };
+    let endpoint = if desktop.is_ok() {
+        // The active profile can change controller while the tray settles.
+        discovery::connect(secret, true).await?
+    } else {
+        endpoint
     };
     let cfg = discovery::settings(&endpoint, regions, true).await?;
     desktop_round(&endpoint, &cfg, desktop, transaction, regions, secret)

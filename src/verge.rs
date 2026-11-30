@@ -1,4 +1,4 @@
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -7,6 +7,10 @@ use std::{
     time::Duration,
 };
 use tokio::time::{sleep, Instant};
+
+pub const RELOAD_WINDOW: Duration = Duration::from_secs(35);
+const POLL: Duration = Duration::from_millis(250);
+const CLICK_GAP: Duration = Duration::from_millis(500);
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const DBUS: &str = "org.freedesktop.DBus";
@@ -40,6 +44,12 @@ impl From<String> for ActivationError {
     }
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Click {
+    owner: String,
+    item: i32,
+}
+
 pub struct Tray {
     owner: String,
     path: String,
@@ -60,7 +70,10 @@ impl Snapshot {
     fn current(&self) -> Result<&str, String> {
         match self.checked.as_slice() {
             [current] => Ok(current),
-            _ => Err("无法确定当前订阅，请检查托盘中是否恰有一项被勾选".into()),
+            _ => Err(format!(
+                "无法确定当前订阅，实际勾选项 {:?}；请在 Verge 托盘选定一份订阅",
+                self.checked
+            )),
         }
     }
 
@@ -78,9 +91,8 @@ impl Snapshot {
         clicked_id: i32,
     ) -> Result<bool, ActivationError> {
         if self
-            .checked
-            .iter()
-            .any(|label| label != expected && label != target)
+            .current()
+            .is_ok_and(|current| current != expected && current != target)
         {
             return Err(ActivationError::Changed);
         }
@@ -234,13 +246,91 @@ impl Tray {
         self.snapshot().await?.into_menu()
     }
 
+    // A journal deadline is derived from its last durable change, so relaunching
+    // observes the same outstanding click, even if the process exited before Event.
+    async fn observe(
+        &self,
+        deadline: Instant,
+        mut accept: impl FnMut(&Snapshot) -> bool,
+    ) -> Result<Snapshot, String> {
+        loop {
+            let detail = match self.snapshot().await {
+                Ok(snapshot) if accept(&snapshot) => return Ok(snapshot),
+                Ok(snapshot) => match snapshot.current() {
+                    Ok(_) => format!(
+                        "正在等待托盘确认切换，实际勾选项 {:?}；请在 Verge 托盘选定一份订阅",
+                        snapshot.checked
+                    ),
+                    Err(e) => e,
+                },
+                Err(e) => e,
+            };
+            if Instant::now() >= deadline {
+                return Err(detail);
+            }
+            tokio::time::sleep_until((Instant::now() + POLL).min(deadline)).await;
+        }
+    }
+
+    /// An unavailable tray still permits node selection inside one running config.
+    /// A valid menu with ambiguous checkmarks needs to settle before any writes.
+    pub async fn initial_menu(&self) -> Result<Result<Menu, String>, String> {
+        match self.snapshot().await {
+            Err(e) => Ok(Err(e)),
+            Ok(s) if s.current().is_ok() => Ok(s.into_menu()),
+            Ok(_) => self
+                .observe(Instant::now() + RELOAD_WINDOW, |s| s.current().is_ok())
+                .await?
+                .into_menu()
+                .map(Ok),
+        }
+    }
+
+    pub async fn recovery_current(
+        &self,
+        from: &str,
+        target: &str,
+        click: Option<&Click>,
+        deadline: Instant,
+    ) -> Result<String, String> {
+        // A 0.1.6 record has no clicked item ID. A checkmark can appear before
+        // reload, even if both profiles expose an identically named node.
+        let mut first_target_id = None;
+        let observed = self
+            .observe(deadline, |snapshot| {
+                let id = snapshot.ids.get(target).copied();
+                let baseline = click.map(|c| c.item).or(first_target_id);
+                if first_target_id.is_none() {
+                    first_target_id = id;
+                }
+                let Ok(current) = snapshot.current() else {
+                    return false;
+                };
+                if from == target || (current != from && current != target) {
+                    return true;
+                }
+                if current == from {
+                    return Instant::now() >= deadline;
+                }
+                id.zip(baseline).is_some_and(|(now, old)| now != old)
+                    || click.is_some_and(|c| self.owner != c.owner)
+                    || (click.is_none() && Instant::now() >= deadline)
+            })
+            .await?;
+        observed.current().map(str::to_owned)
+    }
+
     pub async fn activate(
         &self,
         expected: &str,
         target: &str,
-        before_event: impl FnOnce() -> Result<(), String>,
+        menu_deadline: Instant,
+        before_event: impl FnOnce(Click) -> Result<(), String>,
     ) -> Result<(), ActivationError> {
-        let before = self.snapshot().await?;
+        // Wait even for the first click: a previous process or round may just
+        // have submitted an Event. Resolve the item ID only after this wait.
+        sleep(CLICK_GAP).await;
+        let before = self.observe(menu_deadline, |s| s.current().is_ok()).await?;
         if before.current()? != expected {
             return Err(ActivationError::Changed);
         }
@@ -251,7 +341,11 @@ impl Tray {
             .ids
             .get(target)
             .ok_or_else(|| "目标订阅已消失或被禁用".to_string())?;
-        before_event()?;
+        before_event(Click {
+            owner: self.owner.clone(),
+            item: clicked_id,
+        })?;
+        let deadline = Instant::now() + RELOAD_WINDOW;
         let sent = busctl(&[
             "call",
             &self.owner,
@@ -268,7 +362,6 @@ impl Tray {
         .await;
 
         // Verge allows 30 seconds for a core reload, then rebuilds the tray.
-        let deadline = Instant::now() + Duration::from_secs(35);
         loop {
             // Bus errors after Event (including an Event reply timeout) cannot
             // establish that the click was rejected. Poll through the reload.
@@ -279,10 +372,16 @@ impl Tray {
                 }
             }
             if Instant::now() >= deadline {
-                let detail = observation.err().or_else(|| sent.err()).unwrap_or_default();
+                let detail = match observation {
+                    Ok(snapshot) => format!(
+                        "实际勾选项 {:?}；请在 Verge 托盘选定一份订阅",
+                        snapshot.checked
+                    ),
+                    Err(e) => sent.err().unwrap_or(e),
+                };
                 return Err(format!("等待 Verge 托盘确认订阅切换超时 {detail}").into());
             }
-            sleep(Duration::from_millis(250)).await;
+            tokio::time::sleep_until((Instant::now() + POLL).min(deadline)).await;
         }
     }
 }
@@ -403,7 +502,8 @@ mod tests {
             (22, 0, 0, 0, Ok(false)),
             (22, 0, 1, 0, Ok(false)),
             (32, 0, 1, 0, Ok(true)),
-            (32, 0, 1, 1, Err(())),
+            (32, 0, 1, 1, Ok(false)),
+            (32, 0, 0, 1, Err(())),
         ] {
             let layout = layout(vec![submenu(
                 20,

@@ -122,6 +122,7 @@ async fn run(options: Options) -> ExitCode {
     } else {
         None
     };
+    let mut last_recovery_error = None;
     loop {
         let round = match &manual {
             Some((config, api)) => selection::run(api, config)
@@ -129,7 +130,17 @@ async fn run(options: Options) -> ExitCode {
                 .map_err(|e| failover::AutoError::Round(e.to_string())),
             None => failover::automatic(regions, secret.as_deref()).await,
         };
+        if !matches!(&round, Err(failover::AutoError::Recovery(_))) {
+            last_recovery_error = None;
+        }
         let status = match round {
+            Err(failover::AutoError::Recovery(error)) => {
+                if last_recovery_error.as_ref() != Some(&error) {
+                    eprintln!("{error}");
+                    last_recovery_error = Some(error);
+                }
+                ExitCode::from(2)
+            }
             Ok(message) => {
                 println!("{message}");
                 ExitCode::SUCCESS
