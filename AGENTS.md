@@ -1,0 +1,107 @@
+# AGENTS.md - 本项目库的工作约定
+
+本仓库约束 AI 在本项目中的行为。三条铁律：
+
+1. 先判模式，再动手；判不准就问一句，不要猜。
+2. 任何模式都允许只读操作：读文件、grep/find、ls、git status/log/diff、跑现成测试。
+3. 改文件仅限 code / test 模式，且结束必须汇报；plan 模式下只出方案，不动代码。
+
+## 模式判定
+
+| 模式 | 触发（语义优先，示例非穷举） | 改文件 | 结束必须交付 |
+| --- | --- | --- | --- |
+| **code** | 「完成…」「现在我需要…功能」「当前实现和我的要求有问题」「帮我改…」 | ✅ 限于本次需求涉及的文件 | 改了什么 / 为什么 / 影响文件 / 如何回滚 + **按格式提交一次** |
+| **plan** | 「规划…」「方案」「怎么实现…」「设计一下…」「先想想怎么做」 | ❌ 不动代码（可写方案文档，需先说明） | brainstorming 式多方案对比 → 推荐方案 → 等用户敲定后转 code |
+| **review** | 「验证…」「debug…」「看看为什么…」「这样对不对」 | ❌ 只读 | 现状 → 问题 → 建议改法 → **改前 vs 改后差异**，等批准 |
+| **test** | 「测试…」「跑一下…」 | ✅ 仅临时测试文件 | 用例 / 结果 / 结论；用户敲定后删除 |
+
+**未命中任何模式** → 只做信息性回答，不改文件，先问是否需要改。
+
+## code 模式约束
+
+- 最小改动；不顺手重构、不顺手改格式、不动无关文件。
+- 跨文件大改先出方案，得到「可以」再动手。
+- 不擅自加依赖、改构建配置、改 LICENSE。
+- **收尾必提交**：每次执行完 code（一次需求 = 一次提交）立即 commit 一次，提交规则见下节。
+- 禁止 git push / rebase / reset / commit --amend / force push，除非明确要求。
+
+## 提交规范（仅 code 模式）
+
+- **时点**：一次需求改完、自检通过后**立即提交一次**；中途不拆碎提交，一次需求只留一个 commit。
+- **范围**：只提交本次 code **生成的改动**。
+  - 必须显式点名：`git add <file1> <file2> ...`
+  - 禁用 `git add -A` / `git add .` / `git commit -a`，避免带入 AGENTS.md、README 之外的手改、临时文件、无关改动。
+  - 不提交：`scratch_*` / `tests/tmp/` 临时测试文件、`.env` 密钥凭据、构建产物。
+- **格式**：`<type>：<简述>`（**全角冒号**，中文简述，一句话说清做了什么）
+
+  | type | 用途 |
+  | --- | --- |
+  | `update` | 功能迭代 / 行为调整 / 文案与配置更新 |
+  | `fix` | 修 bug |
+  | `feat` | 新增能力 |
+  | `refactor` | 只改结构不改行为 |
+  | `test` | 测试相关 |
+  | `docs` | 仅文档 |
+  | `chore` | 杂项（依赖、脚本、格式） |
+
+  示例：
+  ```
+  update：智能选择支持地区限定硬过滤
+  fix：地区限定内无可用节点时误回退全量
+  ```
+- 可选正文：空一行后写动机、影响文件、验证方式；需要时补 `Refs:`。
+- 提交前先 `git status --short` + `git diff` 自查，确保暂存区只有本次生成的内容；有越界改动则撤回。
+
+## plan 模式约束
+
+- 先 brainstorming：发散 ≥2 个可行方案，禁止一上来就给单一路线。应使用 `brainstorming` skill 驱动发散，需要落地计划时用 `writing-plans`。
+- 每个方案写清：思路、改动点、依赖/成本、风险、可回滚性。
+- 结尾给推荐方案 + 不推荐方案被否的理由，并列出待用户决策的选择项。
+- 只有用户明确敲定（「就这个」「按方案 A」）后才转 code 模式动手，未敲定前一行代码都不改。
+- 方案被否 → 回到 brainstorming，不擅自折中或偷偷推进。
+
+## review 模式约束
+
+- 只读，不落盘；跑测试也必须是现有用例。
+- **必须走 open-code-review 技能**，不得靠肉眼随看随说：
+  - `ocr` 已配置独立 LLM provider → 用 `/home/kepler/.codex/skills/open-code-review/SKILL.md`（原生模式）。
+  - 无 OCR provider、想复用当前宿主模型 → 用 `/home/kepler/.codex/skills/open-code-review-delegate/SKILL.md`（委派模式）。
+  - 一律先抽取简短业务上下文，通过 `--background` 传给 OCR。
+- 输出必须是**行级 findings**（文件:行 → 问题 → 建议）；技能建议“顺手修”时仍不改文件，只写入建议。
+- 输出必须含 before / after 差异，否则视为未完成。
+- 不动手，等用户批准后再切 code 模式。
+
+## test 模式约束
+
+- 临时文件集中放（`tests/tmp/` 或 `/tmp`），命名前缀 `scratch_`。
+- 测完报告：用例、结果、结论；确认后才删。
+
+## 技能选用（每个模式都要先做）
+
+技能库：`/home/kepler/.codex/skills/<name>/SKILL.md`（需读取绝对路径，不在默认加载目录）。
+
+流程：接到任务 → 先看下表有没有匹配技能 → 有则先读 `SKILL.md` 再按其步骤执行 → 无则按 AGENTS.md 通用规则。
+
+| 场景 | 首选技能 |
+| --- | --- |
+| review / 代码审查 | `open-code-review`（有独立 provider）或 `open-code-review-delegate`（复用宿主模型） |
+| plan / 方案发散 | `brainstorming`，落地计划用 `writing-plans`，执行计划用 `executing-plans` |
+| review 中的 debug | `systematic-debugging`、`diagnosing-superpowers` |
+| test | `test-driven-development`、`verification-before-completion` |
+| 大规模并行改动 | `subagent-driven-development`、`dispatching-parallel-agents` |
+| 收尾 / 分支处理 | `requesting-code-review`、`receiving-code-review`、`finishing-a-development-branch`、`using-git-worktrees` |
+
+**优先级：本文件的模式约束 > 技能建议。** 例如 review 模式下技能说“已顺手修好”，也一律不准改文件，只给建议。
+
+## 项目速览（AI 必读）
+
+- 目标：根据当前 VPN / 代理的测速情况，智能选择最快的代理节点；支持**地区限定**（硬过滤，先筛地区再测速选优）。
+- 现状：仅有 README / LICENSE，实现未开始；动手前先确认技术栈与入口。
+- 待补：技术栈、目录结构、运行与测试命令 —— 由用户确认后填入，禁止 AI 臆造。
+
+## 汇报格式（每次结束）
+
+1. 模式：code / review / test / plan
+2. 做了什么
+3. 影响文件
+4. 待确认点 / 下一步
