@@ -114,11 +114,7 @@ fn validate(config: FileConfig, regions: Option<&str>) -> Result<Config, ConfigE
         ));
     }
     let regions = match regions {
-        Some(value) if value.trim().is_empty() => HashSet::new(),
-        Some(value) => value
-            .split(',')
-            .map(region_code)
-            .collect::<Result<_, _>>()?,
+        Some(value) => cli_regions(value)?,
         None => config
             .regions
             .iter()
@@ -182,6 +178,13 @@ pub fn is_name(name: &str) -> bool {
         && !name.as_bytes().windows(3).any(|bytes| {
             bytes[0] == b'%' && bytes[1].is_ascii_hexdigit() && bytes[2].is_ascii_hexdigit()
         })
+}
+
+pub fn cli_regions(value: &str) -> Result<HashSet<String>, ConfigError> {
+    if value.trim().is_empty() {
+        return Ok(HashSet::new());
+    }
+    value.split(',').map(region_code).collect()
 }
 
 fn region_code(code: &str) -> Result<String, ConfigError> {

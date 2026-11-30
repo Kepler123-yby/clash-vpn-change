@@ -9,6 +9,10 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
+#[path = "switch/verge.rs"]
+mod verge;
+
 // Release checks run the same fixtures against a binary extracted from the archive.
 fn cli() -> Command {
     Command::new(
@@ -21,6 +25,7 @@ type Provider<'a> = (&'a str, &'a [(&'a str, Option<u16>)]);
 
 struct Controller {
     path: PathBuf,
+    selected: Arc<Mutex<String>>,
     requests: Arc<Mutex<Vec<String>>>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
@@ -35,6 +40,15 @@ impl Controller {
         providers: &[Provider<'_>],
         previous: &str,
         stalled_provider: Option<&str>,
+    ) -> Self {
+        Self::with_response(providers, previous, stalled_provider, None)
+    }
+
+    fn with_response(
+        providers: &[Provider<'_>],
+        previous: &str,
+        stalled_provider: Option<&str>,
+        error: Option<(&str, u16)>,
     ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -118,6 +132,9 @@ impl Controller {
                 (200, json!({"providers": sources})),
             ),
         ]);
+        if let Some((route, status)) = error {
+            replies.insert(route.to_owned(), (status, json!({"message": "failed"})));
+        }
 
         let url = format!("http://{address}");
         fs::write(
@@ -131,7 +148,8 @@ impl Controller {
         )
         .unwrap();
 
-        let mut now = previous.to_string();
+        let selected = Arc::new(Mutex::new(previous.to_string()));
+        let now = Arc::clone(&selected);
         let requests = Arc::new(Mutex::new(Vec::new()));
         let worker_requests = Arc::clone(&requests);
         let stop = Arc::new(AtomicBool::new(false));
@@ -162,10 +180,10 @@ impl Controller {
                 let (status, body) = match (method, route) {
                     ("GET", "/proxies/Proxy") => (
                         200,
-                        json!({"name": "Proxy", "type": "Selector", "all": all, "now": now}),
+                        json!({"name": "Proxy", "type": "Selector", "all": all, "now": *now.lock().unwrap()}),
                     ),
                     ("PUT", "/proxies/Proxy") => {
-                        now = body["name"].as_str().unwrap().to_string();
+                        *now.lock().unwrap() = body["name"].as_str().unwrap().to_string();
                         (204, Value::Null)
                     }
                     _ => replies
@@ -188,6 +206,7 @@ impl Controller {
 
         Self {
             path,
+            selected,
             requests,
             stop,
             worker: Some(worker),
@@ -291,6 +310,7 @@ fn compares_all_providers_and_verifies_the_winning_switch() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("JP / fast") && stdout.contains("second") && stdout.contains("30 ms"));
+    assert_eq!(*controller.selected.lock().unwrap(), "JP / fast");
     let requests = controller.requests();
     assert!(requests
         .iter()

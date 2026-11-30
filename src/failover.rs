@@ -1,0 +1,359 @@
+use crate::{
+    config::{is_name, Config, APPLY_BUDGET},
+    discovery::{self, Endpoint},
+    profile, selection,
+    verge::{ActivationError, Menu, Tray},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File},
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+// The record is written before a desktop action, so a killed process can
+// recover on its next automatic run. It contains no profile URLs or secrets.
+#[derive(Clone, Serialize, Deserialize)]
+struct Recovery {
+    original: String,
+    group: String,
+    node: String,
+    from: String,
+    target: String,
+}
+
+struct Transaction {
+    _lock: File,
+    record: PathBuf,
+}
+
+impl Transaction {
+    fn lock(dir: &Path) -> Result<Self, String> {
+        fs::create_dir_all(dir).map_err(|e| format!("无法创建订阅状态目录（{e}）"))?;
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(dir.join("verge.lock"))
+            .map_err(|e| format!("无法打开订阅锁（{e}）"))?;
+        lock.try_lock()
+            .map_err(|e| format!("无法独占订阅切换，可能有另一轮正在运行（{e}）"))?;
+        Ok(Self {
+            _lock: lock,
+            record: dir.join("verge-recovery.json"),
+        })
+    }
+
+    fn load(&self) -> Result<Option<Recovery>, String> {
+        match fs::read(&self.record) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|e| format!("订阅恢复记录无效（{e}）")),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("无法读取订阅恢复记录（{e}）")),
+        }
+    }
+
+    fn save(&self, recovery: &Recovery) -> Result<(), String> {
+        let bytes = serde_json::to_vec(recovery).map_err(|e| e.to_string())?;
+        let tmp = self.record.with_extension("tmp");
+        fs::write(&tmp, bytes)
+            .and_then(|()| fs::rename(tmp, &self.record))
+            .map_err(|e| format!("无法保存订阅恢复记录（{e}）"))
+    }
+
+    fn clear(&self) -> Result<(), String> {
+        match fs::remove_file(&self.record) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("无法清除订阅恢复记录（{e}）")),
+        }
+    }
+
+    fn preserve_manual_choice(&self) -> Result<String, String> {
+        self.clear()?;
+        Ok("检测到订阅已由其他操作修改，已保留手动选择".into())
+    }
+
+    async fn restore(
+        &self,
+        tray: &Tray,
+        r: &Recovery,
+        secret: Option<&str>,
+    ) -> Result<String, String> {
+        let current = tray.menu().await?.current;
+        if current == r.original && r.target != r.original {
+            self.clear()?;
+            return Ok(format!(
+                "原订阅 {:?} 当前已启用，保留其当前节点",
+                r.original
+            ));
+        }
+        if current != r.original {
+            if current != r.from && current != r.target {
+                return Err(self.preserve_manual_choice()?);
+            }
+            let mut intent = r.clone();
+            intent.from.clone_from(&current);
+            intent.target.clone_from(&r.original);
+            match tray
+                .activate(&current, &r.original, || self.save(&intent))
+                .await
+            {
+                Ok(()) => (),
+                Err(ActivationError::Changed) => return Err(self.preserve_manual_choice()?),
+                Err(ActivationError::Failed(e)) => return Err(e),
+            }
+        }
+        let endpoint = discovery::connect(secret, true).await?;
+        let group = endpoint
+            .api
+            .group(&r.group, APPLY_BUDGET)
+            .await
+            .map_err(|e| e.to_string())?;
+        if group.now != r.node {
+            if group.all.iter().filter(|n| *n == &r.node).count() != 1 {
+                self.clear()?;
+                return Err(format!(
+                    "已恢复订阅 {:?}，原节点 {:?} 已不在策略组中或名称重复",
+                    r.original, r.node
+                ));
+            }
+            require_current(tray, &r.original).await?;
+            endpoint
+                .api
+                .select(&r.group, &r.node, APPLY_BUDGET)
+                .await
+                .map_err(|e| e.to_string())?;
+            if endpoint
+                .api
+                .group(&r.group, APPLY_BUDGET)
+                .await
+                .map_err(|e| e.to_string())?
+                .now
+                != r.node
+            {
+                return Err("原节点设置后读回不一致".into());
+            }
+        }
+        require_current(tray, &r.original).await?;
+        self.clear()?;
+        Ok(format!("已恢复原订阅 {:?} 和节点 {:?}", r.original, r.node))
+    }
+}
+
+async fn require_current(tray: &Tray, name: &str) -> Result<(), String> {
+    if tray.menu().await?.current != name {
+        return Err("当前订阅在测速期间发生变化".into());
+    }
+    Ok(())
+}
+
+async fn snapshot() -> Result<(Tray, Menu), String> {
+    let tray = Tray::discover().await?;
+    let menu = tray.menu().await?;
+    Ok((tray, menu))
+}
+
+struct Trial<'a> {
+    tray: Tray,
+    transaction: Transaction,
+    regions: Option<&'a str>,
+    secret: Option<&'a str>,
+}
+
+impl Trial<'_> {
+    // Only a confirmed exhausted round advances to another profile.
+    async fn try_profile(&self, r: &Recovery) -> Result<Option<String>, String> {
+        let endpoint = discovery::connect(self.secret, true).await?;
+        let cfg = discovery::settings(&endpoint, self.regions, false).await?;
+        require_current(&self.tray, &r.target).await?;
+        match selection::run_if(&endpoint.api, &cfg, require_current(&self.tray, &r.target)).await {
+            Ok(message) => {
+                require_current(&self.tray, &r.target).await?;
+                Ok(Some(message))
+            }
+            Err(e) if e.exhausted() => {
+                eprintln!("订阅 {:?}：{e}", r.target);
+                Ok(None)
+            }
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    async fn rotate(&self, menu: Menu, group: &str, node: &str) -> Result<String, String> {
+        let mut r = Recovery {
+            original: menu.current.clone(),
+            group: group.into(),
+            node: node.into(),
+            from: menu.current.clone(),
+            target: String::new(),
+        };
+        let mut reason = "所有订阅均无可用的指定地区节点".to_string();
+        for name in menu.profiles.into_iter().filter(|n| n != &menu.current) {
+            r.target = name;
+            eprintln!("尝试从订阅 {:?} 切换到 {:?}", r.from, r.target);
+            match self
+                .tray
+                .activate(&r.from, &r.target, || self.transaction.save(&r))
+                .await
+            {
+                Err(ActivationError::Changed) => {
+                    return Err(self.transaction.preserve_manual_choice()?)
+                }
+                Err(ActivationError::Failed(e)) => {
+                    reason = e;
+                    break;
+                }
+                Ok(()) => (),
+            }
+            // Once the switch is confirmed, a return to the preceding profile
+            // belongs to the user. Only the confirmed target may be rolled back.
+            r.from.clone_from(&r.target);
+            if let Err(e) = self.transaction.save(&r) {
+                let outcome = self
+                    .transaction
+                    .restore(&self.tray, &r, self.secret)
+                    .await
+                    .unwrap_or_else(|error| format!("恢复原选择未完成（{error}）"));
+                return Err(format!("{e}；{outcome}"));
+            }
+            match self.try_profile(&r).await {
+                Ok(Some(message)) => {
+                    self.transaction.clear()?;
+                    return Ok(format!("已使用订阅 {:?}\n{message}", r.target));
+                }
+                Ok(None) => (),
+                Err(e) => {
+                    reason = format!("订阅 {:?} 检查未完成（{e}）", r.target);
+                    break;
+                }
+            }
+        }
+        // Activation saves its intent after checking ownership, immediately
+        // before Event. A rejected precondition never owns the new candidate.
+        let Some(last_sent) = self.transaction.load()? else {
+            return Err(reason);
+        };
+        let outcome = self
+            .transaction
+            .restore(&self.tray, &last_sent, self.secret)
+            .await
+            .unwrap_or_else(|e| format!("恢复原选择未完成（{e}）"));
+        Err(format!("{reason}；{outcome}"))
+    }
+}
+
+pub enum AutoError {
+    Setup(String),
+    Round(String),
+}
+
+impl From<String> for AutoError {
+    fn from(error: String) -> Self {
+        Self::Setup(error)
+    }
+}
+
+pub async fn automatic(regions: Option<&str>, secret: Option<&str>) -> Result<String, AutoError> {
+    let dir =
+        profile::directory("XDG_STATE_HOME", ".local/state").map(|p| p.join("clash-vpn-change"));
+    if let Some(dir) = dir
+        .as_ref()
+        .filter(|p| p.join("verge-recovery.json").exists())
+    {
+        let tx = Transaction::lock(dir)?;
+        if let Some(record) = tx.load()? {
+            // A desktop Event submitted just before exit can still be reloading
+            // the core. Allow Verge its 30 s timeout before undoing the trial.
+            let age = fs::metadata(&tx.record)
+                .and_then(|m| m.modified())
+                .map_err(|e| e.to_string())?
+                .elapsed()
+                .unwrap_or_default();
+            let remaining = Duration::from_secs(35).saturating_sub(age);
+            if record.from != record.target && !remaining.is_zero() {
+                eprintln!("发现未结束的订阅切换，等待 Verge 完成重载后恢复");
+                tokio::time::sleep(remaining).await;
+            }
+            let tray = Tray::discover().await?;
+            let result = tx.restore(&tray, &record, secret).await?;
+            eprintln!("上次切换中断，{result}");
+        }
+    }
+
+    let endpoint = discovery::connect(secret, false).await?;
+    if !endpoint.verge {
+        let cfg = discovery::settings(&endpoint, regions, true).await?;
+        return selection::run(&endpoint.api, &cfg)
+            .await
+            .map_err(|e| AutoError::Round(e.to_string()));
+    }
+
+    // The tray is optional for a healthy subscription. Snapshot its active
+    // selection before measuring, and never rotate when its identity is unknown.
+    let desktop = snapshot().await;
+    let transaction = match (&desktop, &dir) {
+        (Ok((_, menu)), Some(dir)) if menu.profiles.len() > 1 => {
+            let tx = Transaction::lock(dir)?;
+            if tx.load()?.is_some() {
+                return Err(AutoError::Round("存在待恢复的订阅切换，请重试".into()));
+            }
+            Some(tx)
+        }
+        _ => None,
+    };
+    let cfg = discovery::settings(&endpoint, regions, true).await?;
+    desktop_round(&endpoint, &cfg, desktop, transaction, regions, secret)
+        .await
+        .map_err(AutoError::Round)
+}
+
+async fn desktop_round(
+    endpoint: &Endpoint,
+    cfg: &Config,
+    desktop: Result<(Tray, Menu), String>,
+    transaction: Option<Transaction>,
+    regions: Option<&str>,
+    secret: Option<&str>,
+) -> Result<String, String> {
+    let check_profile = async {
+        if let Ok((tray, menu)) = &desktop {
+            require_current(tray, &menu.current).await?;
+        }
+        Ok(())
+    };
+    let error = match selection::run_if(&endpoint.api, cfg, check_profile).await {
+        Ok(message) => return Ok(message),
+        Err(error) => error,
+    };
+    let Some(node) = error.original_node() else {
+        return Err(error.to_string());
+    };
+    let (tray, menu) =
+        desktop.map_err(|reason| format!("{error}\n无法切换 Verge 订阅（{reason}）"))?;
+    if menu.profiles.len() < 2 {
+        return Err(format!("{error}\nVerge 中没有其他可用订阅"));
+    }
+    let transaction = transaction.ok_or("无法确定用于恢复订阅的状态目录")?;
+    let group = endpoint
+        .api
+        .group(&cfg.group, APPLY_BUDGET)
+        .await
+        .map_err(|e| e.to_string())?;
+    if group.now != node || !is_name(node) || group.all.iter().filter(|n| *n == node).count() != 1 {
+        return Err(format!("{error}\n原节点已变化或无法唯一恢复，本轮停止"));
+    }
+    require_current(&tray, &menu.current).await?;
+    eprintln!("订阅 {:?}：{error}", menu.current);
+    Trial {
+        tray,
+        transaction,
+        regions,
+        secret,
+    }
+    .rotate(menu, &cfg.group, node)
+    .await
+}

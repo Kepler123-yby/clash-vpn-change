@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     fmt,
+    future::{ready, Future},
     time::Duration,
 };
 use tokio::{task::JoinSet, time::Instant};
@@ -13,17 +14,41 @@ use crate::{
 
 pub enum RoundError {
     Group(ApiError, String),
-    NoMatch(String),
-    NoAvailable(String),
+    NoWinner {
+        report: String,
+        no_match: bool,
+        exhausted_node: Option<String>,
+    },
     Switch(String, String),
+}
+
+impl RoundError {
+    pub fn exhausted(&self) -> bool {
+        self.original_node().is_some()
+    }
+
+    pub fn original_node(&self) -> Option<&str> {
+        match self {
+            Self::NoWinner { exhausted_node, .. } => exhausted_node.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for RoundError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Group(error, report) => write!(f, "无法读取目标策略组（{error}）\n{report}"),
-            Self::NoMatch(report) => write!(f, "无匹配节点，保留当前代理\n{report}"),
-            Self::NoAvailable(report) => write!(f, "无可用节点，保留当前代理\n{report}"),
+            Self::NoWinner {
+                report, no_match, ..
+            } => {
+                let reason = if *no_match {
+                    "无匹配节点"
+                } else {
+                    "无可用节点"
+                };
+                write!(f, "{reason}，保留当前代理\n{report}")
+            }
             Self::Switch(reason, report) => write!(f, "未能确认切换（{reason}）\n{report}"),
         }
     }
@@ -36,6 +61,7 @@ struct ProviderReport {
     attempted: usize,
     completed: usize,
     available: usize,
+    confirmed_failures: usize,
     elapsed: Duration,
     reasons: BTreeMap<String, usize>,
 }
@@ -60,6 +86,14 @@ struct ResultEntry {
 }
 
 pub async fn run(api: &Mihomo, config: &Config) -> Result<String, RoundError> {
+    run_if(api, config, ready(Ok(()))).await
+}
+
+pub async fn run_if(
+    api: &Mihomo,
+    config: &Config,
+    before_apply: impl Future<Output = Result<(), String>>,
+) -> Result<String, RoundError> {
     let start = Instant::now();
     let deadline = start + config.round_timeout;
     let cutoff = deadline - APPLY_BUDGET;
@@ -84,16 +118,17 @@ pub async fn run(api: &Mihomo, config: &Config) -> Result<String, RoundError> {
     let winner = measure(api, config, &group, start, cutoff, &mut reports).await;
     let report = summary(config, &reports, start.elapsed());
     let Some(winner) = winner else {
-        if reports
+        let exhausted = reports
             .iter()
-            .all(|report| report.discovered && report.matched == 0)
-        {
-            return Err(RoundError::NoMatch(report));
-        }
-        return Err(RoundError::NoAvailable(report));
+            .all(|r| r.discovered && r.matched == r.confirmed_failures);
+        return Err(RoundError::NoWinner {
+            report,
+            no_match: exhausted && reports.iter().all(|r| r.matched == 0),
+            exhausted_node: exhausted.then_some(group.now),
+        });
     };
 
-    match apply(api, config, winner, deadline).await {
+    match apply(api, config, winner, deadline, before_apply).await {
         Ok(message) => Ok(format!("{message}\n{report}")),
         Err(error) => Err(RoundError::Switch(error, report)),
     }
@@ -111,14 +146,16 @@ fn candidates(
         if !node.is_leaf() || !regions::matches(config, &node.name) {
             continue;
         }
-        report.matched += 1;
         let membership = group_names.get(node.name.as_str()).copied().unwrap_or(0);
+        if membership == 0 {
+            report.record("节点不在目标策略组", 1);
+            continue;
+        }
+        report.matched += 1;
         if !is_name(&node.name) {
             report.record("节点名称无效", 1);
         } else if membership > 1 {
             report.record("节点名称重复，无法唯一切换", 1);
-        } else if membership == 0 {
-            report.record("节点不在目标策略组", 1);
         } else {
             queue.push_back(Candidate {
                 provider,
@@ -167,11 +204,12 @@ async fn measure(
             let provider = config.providers[candidate.provider].clone();
             let test_url = config.test_url.clone();
             let timeout = budget(cutoff, config.node_timeout);
+            let full_timeout = timeout == config.node_timeout;
             tasks.spawn(async move {
                 let result = api
                     .delay(&provider, &candidate.name, &test_url, timeout)
                     .await;
-                (candidate, result)
+                (candidate, result, full_timeout)
             });
         }
         if providers.is_empty() && tasks.is_empty() {
@@ -197,13 +235,18 @@ async fn measure(
                 }
             }
             result = tasks.join_next(), if !tasks.is_empty() => {
-                let Some(Ok((candidate, result))) = result else { continue };
+                let Some(Ok((candidate, result, full_timeout))) = result else { continue };
                 let report = &mut reports[candidate.provider];
                 report.completed += 1;
                 report.elapsed = start.elapsed();
                 match result {
-                    Ok(delay) => results.push(ResultEntry { candidate, delay }),
-                    Err(error) => report.record(error.to_string(), 1),
+                    Ok(delay) => results.push((candidate, Some(delay))),
+                    Err(error) => {
+                        report.record(error.to_string(), 1);
+                        if error.confirms_failure(full_timeout) {
+                            results.push((candidate, None));
+                        }
+                    }
                 }
             }
             () = tokio::time::sleep_until(cutoff) => break,
@@ -228,14 +271,17 @@ async fn measure(
     }
     results
         .into_iter()
-        .filter(|entry| {
-            let report = &mut reports[entry.candidate.provider];
-            if node_names[&entry.candidate.name] > 1 {
+        .filter_map(|(candidate, delay)| {
+            let report = &mut reports[candidate.provider];
+            if node_names[&candidate.name] > 1 {
                 report.record("节点名称重复，无法唯一切换", 1);
-                false
-            } else {
+                None
+            } else if let Some(delay) = delay {
                 report.available += 1;
-                true
+                Some(ResultEntry { candidate, delay })
+            } else {
+                report.confirmed_failures += 1;
+                None
             }
         })
         .min_by_key(|entry| (entry.delay, entry.candidate.provider))
@@ -246,6 +292,7 @@ async fn apply(
     config: &Config,
     winner: ResultEntry,
     deadline: Instant,
+    before_apply: impl Future<Output = Result<(), String>>,
 ) -> Result<String, String> {
     let name = winner.candidate.name;
     let provider = &config.providers[winner.candidate.provider];
@@ -263,6 +310,7 @@ async fn apply(
     {
         return Err(format!("最优节点 {name:?} 在策略组中已失效或重名"));
     }
+    before_apply.await?;
     if group.now == name {
         return Ok(format!(
             "保留当前节点 {name:?}（订阅 {provider:?}，{delay} ms，延迟最低）"
@@ -319,4 +367,33 @@ fn summary(config: &Config, reports: &[ProviderReport], elapsed: Duration) -> St
     }
     lines.push(format!("选优耗时 {} ms", elapsed.as_millis()));
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn region_match_outside_selected_group_is_not_a_candidate() {
+        let config = crate::config::discovered(
+            "http://127.0.0.1:9090".into(),
+            "Proxy".into(),
+            vec!["provider".into()],
+            Some("JP"),
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        let mut report = ProviderReport::default();
+        let queue = candidates(
+            &config,
+            &HashMap::from([("JP member", 1)]),
+            0,
+            vec![Node {
+                name: "JP other".into(),
+                kind: "Http".into(),
+            }],
+            &mut report,
+        );
+        assert!(queue.is_empty());
+        assert_eq!(report.matched, 0);
+    }
 }

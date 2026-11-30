@@ -1,18 +1,20 @@
 mod config;
 mod discovery;
+mod failover;
 mod mihomo;
 mod profile;
 mod regions;
 mod selection;
+mod verge;
 
 use std::{env, ffi::OsString, path::PathBuf, process::ExitCode, time::Duration};
 
 const USAGE: &str = "用法
   clash-vpn-change [--region HK,JP] [--interval <秒>] [--config <配置.json>]
 
-默认在启动时识别本机 Mihomo 控制器、策略组和代理集合。
+自动模式每轮识别本机控制器。当前地区候选耗尽时，可通过 Linux Verge 托盘尝试其他订阅。
 --region 指定地区，多个代码用逗号隔开。默认不限地区。
---config 使用指定配置文件，--region 可覆盖文件中的地区。
+--config 固定使用指定配置，--region 可覆盖文件中的地区。
 --interval 指定两轮之间的等待时间，省略时只执行一轮。
 HTTP 密钥可通过 MIHOMO_SECRET 提供。";
 
@@ -97,31 +99,46 @@ async fn run(options: Options) -> ExitCode {
         }
     };
     let regions = options.region.as_deref();
-    let setup = if let Some(path) = options.path.as_deref() {
-        config::load(path, regions)
-            .map_err(|e| e.to_string())
-            .and_then(|config| {
-                let api = mihomo::Mihomo::new(config.controller.clone(), secret)
-                    .map_err(|e| e.to_string())?;
-                Ok((config, api))
-            })
-    } else {
-        discovery::start(regions, secret).await
-    };
-    let (config, api) = match setup {
-        Ok(pair) => pair,
-        Err(error) => {
+    if let Some(value) = regions {
+        if let Err(error) = config::cli_regions(value) {
             eprintln!("{error}");
             return ExitCode::from(2);
         }
+    }
+    let manual = if let Some(path) = options.path.as_deref() {
+        match config::load(path, regions)
+            .map_err(|e| e.to_string())
+            .and_then(|config| {
+                let api = mihomo::Mihomo::new(config.controller.clone(), secret.clone())
+                    .map_err(|e| e.to_string())?;
+                Ok((config, api))
+            }) {
+            Ok(pair) => Some(pair),
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(2);
+            }
+        }
+    } else {
+        None
     };
     loop {
-        let status = match selection::run(&api, &config).await {
+        let round = match &manual {
+            Some((config, api)) => selection::run(api, config)
+                .await
+                .map_err(|e| failover::AutoError::Round(e.to_string())),
+            None => failover::automatic(regions, secret.as_deref()).await,
+        };
+        let status = match round {
             Ok(message) => {
                 println!("{message}");
                 ExitCode::SUCCESS
             }
-            Err(error) => {
+            Err(failover::AutoError::Setup(error)) => {
+                eprintln!("{error}");
+                ExitCode::from(2)
+            }
+            Err(failover::AutoError::Round(error)) => {
                 eprintln!("{error}");
                 ExitCode::FAILURE
             }

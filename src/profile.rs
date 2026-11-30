@@ -8,6 +8,7 @@ pub struct Candidate {
     pub address: String,
     pub secret: String,
     pub fallback: bool,
+    pub verge: bool,
 }
 
 // Mihomo stores these top-level fields as single-line YAML scalars. Leave
@@ -46,7 +47,7 @@ fn trailing_comment(rest: &str) -> bool {
     rest.is_empty() || rest.starts_with('#')
 }
 
-fn from_profile(contents: &str) -> Vec<Candidate> {
+fn from_profile(contents: &str, verge: bool) -> Vec<Candidate> {
     let mut socket = String::new();
     let mut http = String::new();
     let mut secret = String::new();
@@ -68,6 +69,7 @@ fn from_profile(contents: &str) -> Vec<Candidate> {
             address: socket,
             secret: String::new(),
             fallback: false,
+            verge,
         });
     }
     if !http.is_empty() {
@@ -85,12 +87,13 @@ fn from_profile(contents: &str) -> Vec<Candidate> {
             address: format!("http://{host}"),
             secret,
             fallback: false,
+            verge,
         });
     }
     candidates
 }
 
-fn directory(variable: &str, default: &str) -> Option<PathBuf> {
+pub fn directory(variable: &str, default: &str) -> Option<PathBuf> {
     env::var_os(variable)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -110,9 +113,12 @@ pub fn candidates() -> Vec<Candidate> {
         config.as_ref().map(|d| d.join("clash/config.yaml")),
     ];
     let mut result = Vec::new();
-    for path in paths.into_iter().flatten().filter(|p| p.is_file()) {
+    for (index, path) in paths.into_iter().enumerate() {
+        let Some(path) = path.filter(|p| p.is_file()) else {
+            continue;
+        };
         if let Ok(profile) = fs::read_to_string(path) {
-            result.extend(from_profile(&profile));
+            result.extend(from_profile(&profile, index == 0));
         }
     }
     let default = "/tmp/verge/verge-mihomo.sock";
@@ -123,6 +129,7 @@ pub fn candidates() -> Vec<Candidate> {
             address: default.into(),
             secret: String::new(),
             fallback: true,
+            verge: true,
         });
     }
     result
@@ -135,7 +142,7 @@ mod tests {
     #[test]
     fn reads_only_top_level_controller_fields_and_preserves_quoted_secrets() {
         let config = "mixed-port: 7897\n  external-controller: :1234\nexternal-controller-unix: '/tmp/a b' # socket\nexternal-controller: '[::]:9090'\nsecret: 'one''two # three' # note\n";
-        let items = from_profile(config);
+        let items = from_profile(config, true);
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].address, "/tmp/a b");
         assert!(items[0].secret.is_empty());
@@ -146,15 +153,17 @@ mod tests {
     #[test]
     fn skips_unsupported_yaml_and_normalizes_wildcard_listeners() {
         for listener in [":9090", "0.0.0.0:9090", "127.0.0.1:9090"] {
-            let items = from_profile(&format!(
-                "external-controller: {listener} # port\nsecret: &other\n"
-            ));
+            let items = from_profile(
+                &format!("external-controller: {listener} # port\nsecret: &other\n"),
+                false,
+            );
             assert_eq!(items[0].address, "http://127.0.0.1:9090");
             assert!(items[0].secret.is_empty());
         }
-        assert!(
-            from_profile("external-controller: ''\nexternal-controller-unix: relative\n")
-                .is_empty()
-        );
+        assert!(from_profile(
+            "external-controller: ''\nexternal-controller-unix: relative\n",
+            false
+        )
+        .is_empty());
     }
 }

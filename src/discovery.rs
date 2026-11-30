@@ -55,10 +55,19 @@ async fn verify(api: &Mihomo) -> Result<(), ApiError> {
     Ok(())
 }
 
-async fn connect(secret: Option<&str>) -> Result<(String, Mihomo), String> {
+pub struct Endpoint {
+    address: String,
+    pub api: Mihomo,
+    pub verge: bool,
+}
+
+pub async fn connect(secret: Option<&str>, verge_only: bool) -> Result<Endpoint, String> {
     let mut errors = Vec::new();
     let mut unauthorized = false;
     for candidate in crate::profile::candidates() {
+        if verge_only && !candidate.verge {
+            continue;
+        }
         if candidate.fallback && unauthorized {
             break;
         }
@@ -83,7 +92,13 @@ async fn connect(secret: Option<&str>) -> Result<(String, Mihomo), String> {
             }
         }
         match result {
-            Ok(()) => return Ok((address.into(), api)),
+            Ok(()) => {
+                return Ok(Endpoint {
+                    address: address.into(),
+                    api,
+                    verge: candidate.verge,
+                })
+            }
             Err(ApiError::Http(reqwest::StatusCode::UNAUTHORIZED)) => {
                 unauthorized = true;
                 errors.push(format!(
@@ -176,6 +191,7 @@ fn choose(
     address: &str,
     groups: &BTreeMap<String, Vec<String>>,
     unresolved_route: Option<&str>,
+    interactive: bool,
 ) -> Result<String, String> {
     let choices: Vec<_> = groups.keys().collect();
     if unresolved_route.is_none() && choices.len() == 1 {
@@ -193,7 +209,7 @@ fn choose(
             return Ok(group);
         }
     }
-    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+    if !interactive || !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         return Err(format!(
             "请选择策略组（{}）。请先在终端运行一次并选择，或用 --config 指定。",
             choices
@@ -230,11 +246,13 @@ fn choose(
     Ok((*group).clone())
 }
 
-pub async fn start(
+pub async fn settings(
+    endpoint: &Endpoint,
     regions: Option<&str>,
-    secret: Option<String>,
-) -> Result<(Config, Mihomo), String> {
-    let (address, api) = connect(secret.as_deref()).await?;
+    interactive: bool,
+) -> Result<Config, String> {
+    let address = &endpoint.address;
+    let api = &endpoint.api;
     let settings: Settings = api
         .inspect(&["configs"])
         .await
@@ -288,7 +306,7 @@ pub async fn start(
         .and_then(|r| routed_group(r, &proxies, &groups))
     {
         Some(group) => group.to_string(),
-        None => choose(&address, &groups, route.as_deref())?,
+        None => choose(address, &groups, route.as_deref(), interactive)?,
     };
     let sources = groups.remove(&group).ok_or("已选策略组不存在")?;
     let config =
@@ -298,5 +316,5 @@ pub async fn start(
         config.group,
         config.providers.join("、")
     );
-    Ok((config, api))
+    Ok(config)
 }
