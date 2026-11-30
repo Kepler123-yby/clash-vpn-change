@@ -1,0 +1,11 @@
+[package]
+name = "clash-vpn-change"
+version = "0.1.4"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["json", "query"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "time"] }
