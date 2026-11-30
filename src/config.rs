@@ -8,6 +8,9 @@ use std::{
     time::Duration,
 };
 
+const NODE_LIMIT_MS: u64 = 3000;
+const ROUND_LIMIT_MS: u64 = 30_000;
+pub const PROFILE_LIMIT: Duration = Duration::from_secs(10);
 pub const APPLY_BUDGET: Duration = Duration::from_millis(1500);
 
 #[derive(Default, Deserialize)]
@@ -131,8 +134,8 @@ fn validate(config: FileConfig, regions: Option<&str>) -> Result<Config, ConfigE
     if !Url::parse(&test_url).is_ok_and(|url| matches!(url.scheme(), "http" | "https")) {
         return Err(invalid("test_url 必须是 HTTP 或 HTTPS 地址"));
     }
-    let node_timeout_ms = config.node_timeout_ms.unwrap_or(3000);
-    let round_timeout_ms = config.round_timeout_ms.unwrap_or(30_000);
+    let node_timeout_ms = config.node_timeout_ms.unwrap_or(NODE_LIMIT_MS);
+    let round_timeout_ms = config.round_timeout_ms.unwrap_or(ROUND_LIMIT_MS);
     let concurrency = config.concurrency.unwrap_or(8);
     if !(1..=i16::MAX as u64).contains(&node_timeout_ms) {
         return Err(invalid("node_timeout_ms 必须介于 1 和 32767 之间"));
@@ -150,8 +153,8 @@ fn validate(config: FileConfig, regions: Option<&str>) -> Result<Config, ConfigE
         regions,
         node_regions,
         test_url,
-        node_timeout: Duration::from_millis(node_timeout_ms),
-        round_timeout: Duration::from_millis(round_timeout_ms),
+        node_timeout: Duration::from_millis(node_timeout_ms.min(NODE_LIMIT_MS)),
+        round_timeout: Duration::from_millis(round_timeout_ms.min(ROUND_LIMIT_MS)),
         concurrency,
     })
 }

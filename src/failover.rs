@@ -166,11 +166,22 @@ struct Trial<'a> {
 
 impl Trial<'_> {
     // Only a confirmed exhausted round advances to another profile.
-    async fn try_profile(&self, r: &Recovery) -> Result<Option<String>, String> {
+    async fn try_profile(
+        &self,
+        r: &Recovery,
+        remaining: &mut Duration,
+    ) -> Result<Option<String>, String> {
         let endpoint = discovery::connect(self.secret, true).await?;
         let cfg = discovery::settings(&endpoint, self.regions, false).await?;
         require_current(&self.tray, &r.target).await?;
-        match selection::run_if(&endpoint.api, &cfg, require_current(&self.tray, &r.target)).await {
+        match selection::run_if(
+            &endpoint.api,
+            &cfg,
+            remaining,
+            require_current(&self.tray, &r.target),
+        )
+        .await
+        {
             Ok(message) => {
                 require_current(&self.tray, &r.target).await?;
                 Ok(Some(message))
@@ -183,7 +194,13 @@ impl Trial<'_> {
         }
     }
 
-    async fn rotate(&self, menu: Menu, group: &str, node: &str) -> Result<String, String> {
+    async fn rotate(
+        &self,
+        menu: Menu,
+        group: &str,
+        node: &str,
+        mut remaining: Duration,
+    ) -> Result<String, String> {
         let mut r = Recovery {
             original: menu.current.clone(),
             group: group.into(),
@@ -193,6 +210,10 @@ impl Trial<'_> {
         };
         let mut reason = "所有订阅均无可用的指定地区节点".to_string();
         for name in menu.profiles.into_iter().filter(|n| n != &menu.current) {
+            if remaining.as_millis() == 0 {
+                reason = "整轮测速预算已用尽，剩余订阅未测完".into();
+                break;
+            }
             r.target = name;
             eprintln!("尝试从订阅 {:?} 切换到 {:?}", r.from, r.target);
             match self
@@ -220,7 +241,7 @@ impl Trial<'_> {
                     .unwrap_or_else(|error| format!("恢复原选择未完成（{error}）"));
                 return Err(format!("{e}；{outcome}"));
             }
-            match self.try_profile(&r).await {
+            match self.try_profile(&r, &mut remaining).await {
                 Ok(Some(message)) => {
                     self.transaction.clear()?;
                     return Ok(format!("已使用订阅 {:?}\n{message}", r.target));
@@ -325,7 +346,8 @@ async fn desktop_round(
         }
         Ok(())
     };
-    let error = match selection::run_if(&endpoint.api, cfg, check_profile).await {
+    let mut remaining = cfg.round_timeout;
+    let error = match selection::run_if(&endpoint.api, cfg, &mut remaining, check_profile).await {
         Ok(message) => return Ok(message),
         Err(error) => error,
     };
@@ -354,6 +376,6 @@ async fn desktop_round(
         regions,
         secret,
     }
-    .rotate(menu, &cfg.group, node)
+    .rotate(menu, &cfg.group, node, remaining)
     .await
 }

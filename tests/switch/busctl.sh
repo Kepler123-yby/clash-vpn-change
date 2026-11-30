@@ -42,9 +42,11 @@ case " $* " in
             "1 "*" isvu 12 clicked i 0 0") active=2 ;;
             "2 "*" isvu 21 clicked i 0 0") active=1 ;;
             "2 "*" isvu 23 clicked i 0 0") active=3 ;;
+            "3 "*" isvu 34 clicked i 0 0") active=4 ;;
             "4 "*" isvu 41 clicked i 0 0") active=1 ;;
             *) echo "Unknown profile ID for menu generation $generation" >&2; exit 1 ;;
         esac
+        if [ "$active" = 4 ] && [ -f slow-reload ]; then /bin/sleep 4; fi
         printf '%s\n' "$active" >> events
         printf '%s\n' "$((generation + 1))" > generation
         read -r addr < "address$active"

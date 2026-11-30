@@ -108,14 +108,23 @@ pub enum ProbeError {
 
 impl ProbeError {
     pub fn confirms_failure(&self, full_timeout: bool) -> bool {
-        match self {
-            Self::Unhealthy(_) => true,
+        matches!(self, Self::Unhealthy(_))
+            || (full_timeout && self.check_timed_out_or_unavailable())
+    }
+
+    fn check_timed_out_or_unavailable(&self) -> bool {
+        matches!(
+            self,
             Self::Check(
                 ApiError::Timeout
-                | ApiError::Http(StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT),
-            ) => full_timeout,
-            _ => false,
-        }
+                    | ApiError::Http(StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT)
+            )
+        )
+    }
+
+    pub fn timed_out_or_unavailable(&self) -> bool {
+        self.check_timed_out_or_unavailable()
+            || matches!(self, Self::Observation(ApiError::Timeout))
     }
 }
 

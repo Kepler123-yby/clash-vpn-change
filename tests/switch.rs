@@ -173,7 +173,13 @@ impl Controller {
                 worker_requests.lock().unwrap().push(request.clone());
                 let (method, target) = request.split_once(' ').unwrap();
                 let route = target.split('?').next().unwrap();
-                if stalled_route.as_deref() == Some(route) {
+                if stalled_route.as_deref().is_some_and(|stalled| {
+                    stalled == route
+                        || (stalled
+                            .strip_suffix('*')
+                            .is_some_and(|prefix| route.starts_with(prefix))
+                            && route.ends_with("/healthcheck"))
+                }) {
                     stalled.push(stream);
                     continue;
                 }
@@ -294,7 +300,7 @@ fn single_matching_node_must_pass_a_fresh_test() {
 fn compares_all_providers_and_verifies_the_winning_switch() {
     let controller = Controller::start(
         &[
-            ("first", &[("HK slow", Some(80)), ("US fast", Some(1))]),
+            ("first", &[("HK slow", Some(380)), ("US fast", Some(1))]),
             ("second", &[("JP / fast", Some(30))]),
             ("broken", &[("JP down", None)]),
         ],
@@ -323,6 +329,88 @@ fn compares_all_providers_and_verifies_the_winning_switch() {
         &requests[requests.len() - 2..],
         ["PUT /proxies/Proxy", "GET /proxies/Proxy"]
     );
+}
+
+#[test]
+fn current_node_threshold_uses_fresh_region_matched_results() {
+    for (current, other, keep) in [
+        (Some(299), 10, true),
+        (Some(300), 80, true),
+        (Some(301), 300, false),
+        (Some(401), 400, false),
+        (Some(410), 410, true),
+        (Some(500), 510, true),
+        (None, 450, false),
+    ] {
+        let controller = Controller::start(
+            &[
+                ("first", &[("JP other", Some(other))]),
+                ("second", &[("JP current", current)]),
+            ],
+            "JP current",
+        );
+        let output = controller.run("JP");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            controller.requests().iter().any(|r| r.starts_with("PUT ")),
+            !keep,
+            "current={current:?}, alternative={other}"
+        );
+    }
+}
+
+#[test]
+fn control_error_measuring_current_does_not_trigger_a_switch() {
+    let controller = Controller::with_response(
+        &[("one", &[("JP current", Some(20)), ("JP other", Some(10))])],
+        "JP current",
+        None,
+        Some(("/providers/proxies/one/JP%20current/healthcheck", 401)),
+    );
+    let output = controller.run("JP");
+    assert!(!output.status.success());
+    assert!(!controller.requests().iter().any(|r| r.starts_with("PUT ")));
+}
+
+#[test]
+fn unfinished_candidates_at_deadline_do_not_apply_a_partial_winner() {
+    let controller = Controller::with_stalled_provider(
+        &[(
+            "one",
+            &[
+                ("JP fast", Some(10)),
+                ("JP pending", None),
+                ("JP queued", Some(5)),
+            ],
+        )],
+        "Old",
+        Some("one/JP%20pending/healthcheck"),
+    );
+    controller.set_config("round_timeout_ms", json!(2000));
+    controller.set_config("concurrency", json!(1));
+    let output = controller.run("JP");
+    assert!(
+        !output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("未测完"));
+    assert!(!controller.requests().iter().any(|r| r.starts_with("PUT ")));
+}
+
+#[test]
+fn configured_long_timeout_is_capped_at_three_seconds() {
+    let controller = Controller::start(&[("one", &[("JP current", Some(12))])], "JP current");
+    controller.set_config("node_timeout_ms", json!(10_000));
+    assert!(controller.run("JP").status.success());
+    assert!(controller
+        .requests()
+        .iter()
+        .any(|r| r.contains("healthcheck?") && r.contains("timeout=3000&")));
 }
 
 #[test]
@@ -379,6 +467,27 @@ fn hanging_provider_does_not_block_probing_a_healthy_provider() {
         .requests()
         .iter()
         .any(|request| request.starts_with("PUT")));
+}
+
+#[test]
+fn unread_provider_with_a_known_unmeasured_group_member_preserves_selection() {
+    let controller = Controller::with_stalled_provider(
+        &[
+            ("hanging", &[("JP pending", Some(5))]),
+            ("healthy", &[("JP good", Some(30))]),
+        ],
+        "Old",
+        Some("hanging"),
+    );
+    controller.set_config("round_timeout_ms", json!(2000));
+    let output = controller.run("JP");
+    assert!(
+        !output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("未测完"));
+    assert!(!controller.requests().iter().any(|r| r.starts_with("PUT ")));
 }
 
 #[test]

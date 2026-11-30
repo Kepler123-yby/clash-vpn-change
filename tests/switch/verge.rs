@@ -189,6 +189,68 @@ fn all_subscriptions_failed_restores_original_profile_and_node() {
     );
 }
 
+// Seventeen unresponsive nodes at concurrency eight take three 3-second waves.
+#[test]
+fn four_profiles_share_probe_time_but_a_slow_reload_does_not_spend_it() {
+    let names: Vec<_> = (1..=17).map(|i| format!("JP {i}")).collect();
+    let nodes: Vec<_> = names.iter().map(|s| (s.as_str(), None)).collect();
+    let dead = || Controller::with_stalled_provider(&[("source", &nodes)], "Old", Some("source/*"));
+    let first = dead();
+    let second = dead();
+    let third = dead();
+    let fourth = dead();
+    let tray = Tray::new(&first, &second, &first);
+    for (id, controller) in [(3, &third), (4, &fourth)] {
+        fs::write(
+            tray.root.join(format!("address{id}")),
+            format!("{}\n", address(controller)),
+        )
+        .unwrap();
+    }
+    for (generation, active) in [(1, 1), (2, 2), (3, 3), (4, 4), (5, 1)] {
+        fs::write(
+            tray.root.join(format!("menu{generation}")),
+            format!("{}\n", profile_layout(generation, active, 4)),
+        )
+        .unwrap();
+    }
+    fs::write(tray.root.join("slow-reload"), "").unwrap();
+    let output = tray.command().output().unwrap();
+    assert!(!output.status.success(), "{}", log(&output));
+    assert!(log(&output).contains("未测完"), "{}", log(&output));
+    assert_eq!(tray.events(), "2\n3\n4\n1\n", "{}", log(&output));
+    let requests = fourth.requests();
+    let checks: Vec<_> = requests
+        .iter()
+        .filter(|r| r.contains("/healthcheck?"))
+        .collect();
+    assert!(
+        !checks.is_empty() && checks.len() < nodes.len(),
+        "{checks:?}"
+    );
+    assert!(checks.iter().all(|r| !r.contains("timeout=3000&")));
+}
+
+#[test]
+fn a_single_profile_stops_after_its_ten_second_probe_window() {
+    let names: Vec<_> = (1..=32).map(|i| format!("JP {i}")).collect();
+    let nodes: Vec<_> = names.iter().map(|s| (s.as_str(), None)).collect();
+    let first = Controller::with_stalled_provider(&[("source", &nodes)], "Old", Some("source/*"));
+    let backup = Controller::start(&[("source", &[("JP backup", Some(1))])], "Old");
+    let tray = Tray::new(&first, &backup, &first);
+    let output = tray.command().output().unwrap();
+    assert!(!output.status.success(), "{}", log(&output));
+    assert!(
+        log(&output).contains("未测完") && tray.events().is_empty(),
+        "{}",
+        log(&output)
+    );
+    let requests = first.requests();
+    assert!(requests
+        .iter()
+        .any(|r| r.contains("/healthcheck?") && !r.contains("timeout=3000&")));
+}
+
 #[test]
 fn healthy_current_subscription_is_kept() {
     let first = Controller::start(&[("sourceA", &[("JP current", Some(75))])], "Old");
