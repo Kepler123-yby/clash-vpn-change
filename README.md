@@ -24,11 +24,11 @@ clash-vpn-change --region JP --interval 300
 
 ### 1. 安装 CLI
 
-在 Fedora x86_64 上，进入 RPM 所在目录，执行以下命令安装或升级。仓库中的安装包位于 `dist/0.1.2/`。
+在 Fedora x86_64 上，取得 `clash-vpn-change-0.1.2-1.x86_64.rpm` 后，在安装包所在目录运行：
 
 ```bash
 sudo rpm --define '_pkgverify_level digest' -Uvh ./clash-vpn-change-0.1.2-1.x86_64.rpm
-/usr/bin/clash-vpn-change --version
+clash-vpn-change --version
 ```
 
 版本应显示 `clash-vpn-change 0.1.2`。本地 RPM 使用摘要校验。下文使用命令名 `clash-vpn-change`；如果终端找到的是旧版，运行 `type -a clash-vpn-change` 查看路径，改用已安装的 0.1.2 完整路径。
@@ -143,25 +143,25 @@ clash-vpn-change --region ''
 
 ## 地区命令速查
 
-在项目根目录运行下表中的命令，每轮结束后等待 300 秒。只想测速切换一次，就删掉 `--interval 300`。已安装 0.1.2 的用户可以把 `./target/release/clash-vpn-change` 换成 `clash-vpn-change`。
+安装 0.1.2 后，在任意目录运行下表中的命令。每轮结束后等待 300 秒。只想运行一次时，省略 `--interval 300`。
 
 | 地区 | `--region` 代码 | 每 5 分钟选一次 |
 | --- | --- | --- |
-| 日本 | `JP` | `./target/release/clash-vpn-change --region JP --interval 300` |
-| 香港 | `HK` | `./target/release/clash-vpn-change --region HK --interval 300` |
-| 台湾 | `TW` | `./target/release/clash-vpn-change --region TW --interval 300` |
-| 新加坡 | `SG` | `./target/release/clash-vpn-change --region SG --interval 300` |
-| 韩国 | `KR` | `./target/release/clash-vpn-change --region KR --interval 300` |
-| 美国 | `US` | `./target/release/clash-vpn-change --region US --interval 300` |
-| 英国 | `GB` | `./target/release/clash-vpn-change --region GB --interval 300` |
-| 德国 | `DE` | `./target/release/clash-vpn-change --region DE --interval 300` |
-| 法国 | `FR` | `./target/release/clash-vpn-change --region FR --interval 300` |
-| 荷兰 | `NL` | `./target/release/clash-vpn-change --region NL --interval 300` |
-| 加拿大 | `CA` | `./target/release/clash-vpn-change --region CA --interval 300` |
-| 澳大利亚 | `AU` | `./target/release/clash-vpn-change --region AU --interval 300` |
-| 中国大陆 | `CN` | `./target/release/clash-vpn-change --region CN --interval 300` |
-| 香港和日本 | `HK,JP` | `./target/release/clash-vpn-change --region HK,JP --interval 300` |
-| 不限地区 | 空字符串 | `./target/release/clash-vpn-change --region '' --interval 300` |
+| 日本 | `JP` | `clash-vpn-change --region JP --interval 300` |
+| 香港 | `HK` | `clash-vpn-change --region HK --interval 300` |
+| 台湾 | `TW` | `clash-vpn-change --region TW --interval 300` |
+| 新加坡 | `SG` | `clash-vpn-change --region SG --interval 300` |
+| 韩国 | `KR` | `clash-vpn-change --region KR --interval 300` |
+| 美国 | `US` | `clash-vpn-change --region US --interval 300` |
+| 英国 | `GB` | `clash-vpn-change --region GB --interval 300` |
+| 德国 | `DE` | `clash-vpn-change --region DE --interval 300` |
+| 法国 | `FR` | `clash-vpn-change --region FR --interval 300` |
+| 荷兰 | `NL` | `clash-vpn-change --region NL --interval 300` |
+| 加拿大 | `CA` | `clash-vpn-change --region CA --interval 300` |
+| 澳大利亚 | `AU` | `clash-vpn-change --region AU --interval 300` |
+| 中国大陆 | `CN` | `clash-vpn-change --region CN --interval 300` |
+| 香港和日本 | `HK,JP` | `clash-vpn-change --region HK,JP --interval 300` |
+| 不限地区 | 空字符串 | `clash-vpn-change --region '' --interval 300` |
 
 地区参数接受两个英文字母，大小写均可，多选用英文逗号连接。英国用 `GB`，美国用 `US`；程序会把节点名中的 UK、USA 分别识别为这两个地区。其他地区也可以传两字母代码，例如瑞士用 `CH`。节点名含独立代码或对应国旗即可匹配，也可以用配置中的 `node_regions` 指定节点所属地区。能否选到节点取决于当前订阅。
 
