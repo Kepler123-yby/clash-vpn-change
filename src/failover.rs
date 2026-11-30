@@ -32,21 +32,49 @@ struct Transaction {
 }
 
 impl Transaction {
-    fn lock(dir: &Path) -> Result<Self, String> {
-        fs::create_dir_all(dir).map_err(|e| format!("无法创建订阅状态目录（{e}）"))?;
-        let lock = File::options()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(dir.join("verge.lock"))
-            .map_err(|e| format!("无法打开订阅锁（{e}）"))?;
+    fn lock(dir: &Path) -> Result<Option<Self>, String> {
+        let path = dir.join("verge.lock");
+        let record = dir.join("verge-recovery.json");
+        let opened = fs::create_dir_all(dir).and_then(|()| {
+            File::options()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(&path)
+        });
+        let lock = match opened {
+            Ok(file) => file,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
+                ) =>
+            {
+                // An existing read-only lock can still be flocked on Linux.
+                // Only proceed without a lock if both state files are verifiably absent.
+                match File::open(&path) {
+                    Ok(file) => file,
+                    Err(missing) if missing.kind() == ErrorKind::NotFound => {
+                        if !record
+                            .try_exists()
+                            .map_err(|e| format!("无法检查订阅恢复记录（{e}）"))?
+                        {
+                            return Ok(None);
+                        }
+                        return Err("存在待恢复的订阅切换，请恢复状态目录的写权限".into());
+                    }
+                    Err(e) => return Err(format!("无法检查订阅锁（{e}）")),
+                }
+            }
+            Err(e) => return Err(format!("无法打开订阅状态目录或锁（{e}）")),
+        };
         lock.try_lock()
             .map_err(|e| format!("无法独占订阅切换，可能有另一轮正在运行（{e}）"))?;
-        Ok(Self {
+        Ok(Some(Self {
             _lock: lock,
-            record: dir.join("verge-recovery.json"),
-        })
+            record,
+        }))
     }
 
     fn load(&self) -> Result<Option<Recovery>, String> {
@@ -64,7 +92,7 @@ impl Transaction {
         let tmp = self.record.with_extension("tmp");
         fs::write(&tmp, bytes)
             .and_then(|()| fs::rename(tmp, &self.record))
-            .map_err(|e| format!("无法保存订阅恢复记录（{e}）"))
+            .map_err(|e| format!("切换订阅需要可写的状态目录，无法保存恢复记录（{e}）"))
     }
 
     fn clear(&self) -> Result<(), String> {
@@ -324,7 +352,8 @@ pub async fn automatic(regions: Option<&str>, secret: Option<&str>) -> Result<St
         .as_ref()
         .filter(|p| p.join("verge-recovery.json").exists())
     {
-        let tx = Transaction::lock(dir)?;
+        let tx = Transaction::lock(dir)?
+            .ok_or_else(|| AutoError::Recovery("恢复订阅需要可写的状态目录".into()))?;
         if let Some(record) = tx.load()? {
             let tray = Tray::discover().await.map_err(AutoError::Recovery)?;
             let result = tx
@@ -356,10 +385,12 @@ pub async fn automatic(regions: Option<&str>, secret: Option<&str>) -> Result<St
     let transaction = match (&desktop, &dir) {
         (Ok((_, menu)), Some(dir)) if menu.profiles.len() > 1 => {
             let tx = Transaction::lock(dir)?;
-            if tx.load()?.is_some() {
-                return Err(AutoError::Round("存在待恢复的订阅切换，请重试".into()));
+            if let Some(tx) = &tx {
+                if tx.load()?.is_some() {
+                    return Err(AutoError::Round("存在待恢复的订阅切换，请重试".into()));
+                }
             }
-            Some(tx)
+            tx
         }
         _ => None,
     };
@@ -402,7 +433,8 @@ async fn desktop_round(
     if menu.profiles.len() < 2 {
         return Err(format!("{error}\nVerge 中没有其他可用订阅"));
     }
-    let transaction = transaction.ok_or("无法确定用于恢复订阅的状态目录")?;
+    let transaction = transaction
+        .ok_or_else(|| format!("{error}\n切换订阅需要可写的状态目录，已保留当前订阅"))?;
     let group = endpoint
         .api
         .group(&cfg.group, APPLY_BUDGET)

@@ -538,6 +538,34 @@ fn healthy_current_subscription_is_kept() {
     assert!(tray.events().is_empty() && second.requests().is_empty());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn read_only_state_allows_node_selection_and_stops_before_profile_rotation() {
+    for delay in [Some(75), None] {
+        let first = Controller::start(&[("sourceA", &[("JP current", delay)])], "Old");
+        let second = Controller::start(&[("sourceB", &[("JP backup", Some(1))])], "Other");
+        let tray = Tray::new(&first, &second, &first);
+        let output = tray
+            .command()
+            .env("XDG_STATE_HOME", "/sys")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), delay.is_some(), "{}", log(&output));
+        if delay.is_some() {
+            assert_eq!(*first.selected.lock().unwrap(), "JP current");
+        } else {
+            assert!(
+                log(&output).contains("切换订阅需要可写的状态目录"),
+                "{}",
+                log(&output)
+            );
+            assert_eq!(*first.selected.lock().unwrap(), "Old");
+        }
+        assert!(first.requests().iter().any(|r| r.contains("/healthcheck?")));
+        assert!(tray.events().is_empty() && second.requests().is_empty());
+    }
+}
+
 #[test]
 fn controller_errors_and_explicit_configs_never_rotate_the_profile() {
     for (error, explicit) in [
