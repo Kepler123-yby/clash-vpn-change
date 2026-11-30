@@ -65,13 +65,42 @@ curl -fsS --unix-socket /tmp/verge/verge-mihomo.sock http://localhost/providers/
   python3 -c 'import json,sys; print(*json.load(sys.stdin)["providers"], sep="\n")'
 ```
 
-如果使用 HTTP 控制器且设置了 `secret`，在**运行 CLI 的同一个 Bash 终端**输入密钥：
+#### HTTP 控制器：生成并写入密钥
+
+如果 `controller` 填的是上例中的 `.sock` 路径，可以直接跳到「运行并查看结果」。使用 HTTP 地址时，按下列步骤让 Mihomo 和 CLI 使用同一把密钥。[Mihomo 外部控制配置](https://wiki.metacubex.one/config/general/)
+
+**生成密钥。** 如果控制器已经设置过密钥，直接沿用，跳到「让 CLI 读取密钥」。首次设置时，在终端运行下面的命令，复制输出的完整一行（64 个十六进制字符）：
+
+```bash
+openssl rand -hex 32
+```
+
+**写入控制器。** 按你启动 Mihomo 的方式选择一种：
+
+- **Clash Verge Rev**：打开「设置 → Clash 设置 → 外部控制」，启用外部控制，把监听地址填为 `127.0.0.1:9097`，把刚生成的值粘贴到访问密钥栏，保存并应用设置。[Clash Verge Rev 外部控制设置](https://www.clashverge.dev/faq/other.html)
+- **独立运行 Mihomo**：编辑启动时加载的 `config.yaml`，在顶层填写下面两项。已有同名字段时直接修改原值。把引号中的占位文字替换为刚生成的密钥，保存后重启 Mihomo。
+
+```yaml
+external-controller: 127.0.0.1:9097
+secret: "在此粘贴生成的完整密钥"
+```
+
+**让 CLI 读取密钥。** 在 CLI 的 `config.json` 中将 `controller` 设为 `"http://127.0.0.1:9097"`。密钥通过环境变量传入。在准备运行 CLI 的 Bash 终端执行以下命令，按提示粘贴同一把密钥并回车（输入时不会回显）。新开终端时重复这一步。
 
 ```bash
 read -rsp 'Mihomo 控制器密钥：' MIHOMO_SECRET
 echo
 export MIHOMO_SECRET
 ```
+
+**验证连接。** 在同一个终端运行：
+
+```bash
+printf 'Authorization: Bearer %s\n' "$MIHOMO_SECRET" |
+  curl --noproxy '*' -sS -i -H @- http://127.0.0.1:9097/version
+```
+
+返回 `200 OK` 和版本信息后即可运行 CLI。返回 `401 Unauthorized` 时，核对控制器已保存的密钥并重新输入。若提示连接被拒绝，检查外部控制是否已启用，以及命令中的端口是否与监听地址一致。
 
 ### 3. 运行并查看结果
 

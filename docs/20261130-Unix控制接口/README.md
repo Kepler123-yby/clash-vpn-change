@@ -44,3 +44,5 @@ sudo rpm --define '_pkgverify_level digest' -Uvh "$pkg"
 ## 使用指南更新
 
 [使用指南](../../README.md) 提供 0.1.1 的安装、个人配置、单次和周期运行命令，并按终端提示列出排错步骤。已有用户可以直接从首节运行。本次只更新文档，沿用上述 RPM 和校验值。
+
+使用 HTTP 控制器时，可按指南生成密钥，在 Clash Verge Rev 或独立 Mihomo 中保存，再用 `MIHOMO_SECRET` 验证连接。使用 Unix 套接字的用户可跳过密钥配置。
