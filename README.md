@@ -141,6 +141,30 @@ clash-vpn-change --region ''
 | `round_timeout_ms` | `30000` | 整轮时间上限，可填 2000–600000 毫秒。节点多且出现「尚未测速」时可调大。 |
 | `concurrency` | `8` | 同时进行的测速数，可填 1–64。 |
 
+## 地区命令速查
+
+在项目根目录运行下表中的命令，每轮结束后等待 300 秒。只想测速切换一次，就删掉 `--interval 300`。已安装 0.1.2 的用户可以把 `./target/release/clash-vpn-change` 换成 `clash-vpn-change`。
+
+| 地区 | `--region` 代码 | 每 5 分钟选一次 |
+| --- | --- | --- |
+| 日本 | `JP` | `./target/release/clash-vpn-change --region JP --interval 300` |
+| 香港 | `HK` | `./target/release/clash-vpn-change --region HK --interval 300` |
+| 台湾 | `TW` | `./target/release/clash-vpn-change --region TW --interval 300` |
+| 新加坡 | `SG` | `./target/release/clash-vpn-change --region SG --interval 300` |
+| 韩国 | `KR` | `./target/release/clash-vpn-change --region KR --interval 300` |
+| 美国 | `US` | `./target/release/clash-vpn-change --region US --interval 300` |
+| 英国 | `GB` | `./target/release/clash-vpn-change --region GB --interval 300` |
+| 德国 | `DE` | `./target/release/clash-vpn-change --region DE --interval 300` |
+| 法国 | `FR` | `./target/release/clash-vpn-change --region FR --interval 300` |
+| 荷兰 | `NL` | `./target/release/clash-vpn-change --region NL --interval 300` |
+| 加拿大 | `CA` | `./target/release/clash-vpn-change --region CA --interval 300` |
+| 澳大利亚 | `AU` | `./target/release/clash-vpn-change --region AU --interval 300` |
+| 中国大陆 | `CN` | `./target/release/clash-vpn-change --region CN --interval 300` |
+| 香港和日本 | `HK,JP` | `./target/release/clash-vpn-change --region HK,JP --interval 300` |
+| 不限地区 | 空字符串 | `./target/release/clash-vpn-change --region '' --interval 300` |
+
+地区参数接受两个英文字母，大小写均可，多选用英文逗号连接。英国用 `GB`，美国用 `US`；程序会把节点名中的 UK、USA 分别识别为这两个地区。其他地区也可以传两字母代码，例如瑞士用 `CH`。节点名含独立代码或对应国旗即可匹配，也可以用配置中的 `node_regions` 指定节点所属地区。能否选到节点取决于当前订阅。
+
 ## 遇到报错
 
 | 终端提示 | 怎么处理 |
