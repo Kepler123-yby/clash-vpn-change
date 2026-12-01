@@ -29,7 +29,7 @@
 - **先切分支**：开工前确保在 `codex-mac` 分支（不存在则 `git switch -c codex-mac`），禁止直接在 `main` 上改代码。
 - **收尾必提交**：每次执行完 code（一次需求 = 一次提交）立即 commit 一次，提交规则见下节。
 - 禁止 rebase / reset / commit --amend / force push；push 仅限分支策略允许的 `codex-mac:mac` 与 `v<version>-mac` tag，其它 push 需明确要求。
-- **不合并到 main**：mac 上所有工作都留在 `codex-mac`，每次交付推远程 `mac` 分支，版本合格时再发 `v<version>-mac` assets，详见下节分支策略。
+- **不合并到 main**：mac 上所有工作都留在 `codex-mac`，每次交付推远程 `mac` 分支，**是否发包由用户判断**（认定发包才发 `v<version>-mac` assets），详见下节分支策略。
 
 ## 提交规范（仅 code 模式）
 
@@ -85,18 +85,19 @@
 - **每次交付的 docs 必须写**：产物文件名、大小、`sha256sum`、安装命令、升级/卸载命令、自验命令。
 - 构建产物、`target/` 不提交；`dist/` 默认被 `.gitignore` 忽略，用户明确要求入库时用 `git add -f` 并在 docs 说明。
 - **版本单一真源**：`Cargo.toml` 的 version；rpm / dmg 产物名必须与之一致，每版在 `docs/<日期>-<主题>/` 写变更摘要。
-- **交付出口 = 远程 `mac` 分支（每次）+ 合格版本的 assets**：产物不进仓库、不靠合 main 交付；每次提交即推 `codex-mac:mac`，版本合格才在 `v<version>-mac` tag 的 GitHub Release assets 带安装包（详见「分支策略」发包方式）；发包时在 docs 列出 asset 清单与 `sha256sum`。
+- **交付出口 = 远程 `mac` 分支（每次）+ 用户认定发包时的 assets**：产物不进仓库、不靠合 main 交付；每次提交即推 `codex-mac:mac`，仅当用户明确要发包才在 `v<version>-mac` tag 的 GitHub Release assets 带安装包（详见「分支策略」发包方式）；发包时在 docs 列出 asset 清单与 `sha256sum`。
 - 不擅自安装工具链（如 `rustup`）或打包依赖：**先报告缺什么、给命令，等用户点头**。
 
 ## 分支策略（mac：`codex-mac` 长期分支，不并 main）
 
 - **mac 上全部操作只在 `codex-mac` 分支**：改代码、提交都只在它上面；`main` 保持可发布、干净，禁止直接提交、手改、合并。
 - **本地 → 远程映射固定**：本地 `codex-mac` 发布为远程分支 **`mac`**（`git push origin codex-mac:mac`）；远程 `codex` 属另一台 Linux 机器，本机不产生、不修改。
-- 流程：`git switch codex-mac`（不存在则 `git switch -c codex-mac`）→ 改 → 自检（fmt / clippy / test）→ 提交 → **推 `origin mac`（每次都推）** → 版本合格时：review → test → 用户点头 → **打 tag `v<version>-mac` + 发 assets**。
+- 流程：`git switch codex-mac`（不存在则 `git switch -c codex-mac`）→ 改 → 自检（fmt / clippy / test）→ 提交 → 先报档位 → **推 `origin mac`（每次都推）** → 用户认定要发包时：review → test → 用户点头 → **打 tag `v<version>-mac` + 发 assets**。
 - **绝不合并到 main**：`codex-mac` → `main` 的合并一律不做；用户说「合并」时先确认是否其实指「发布」，未明确点名 `main` 则按发布处理。
 - **两档交付：推分支 vs 发包**：
   - **推分支（每次都做）**：每次需求提交后立即 `git push origin codex-mac:mac`（非 force）。小改动、纯文档、规则调整做到这一档即交付完成，不打 tag、不发包。
-  - **发包（当前版本合格才做）**：合格 = 有用户可感的效果变化 / 版本号升级 / 安装包需更新。合格时须同时满足三条：
+  - **推之前先报**：每次交付前先报一句「本次按小改动处理：只推 `codex-mac:mac`，不发包」，然后执行；只在用户当场纠正时才改档。
+  - **发包（是否合格由用户判断）**：版本是否合格**一律由用户判断，AI 不得自判**；没收到「这版要发包」「发包吧」之类的指示，就按只推分支处理。用户认定要发包时，须同时满足三条：
     1. **review 通过**：走 `open-code-review` 技能，无阻塞级 findings；遗留建议已告知用户。
     2. **tests 通过**：test 模式实际跑通的用例与结果已报告，无失败用例。
     3. **用户明确点头**：出现「可以发」「发布吧」「出包」之类的显式同意。默许、沉默、只说“看着行”都不算。
