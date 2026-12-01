@@ -11,7 +11,7 @@
 
 | 模式 | 触发（语义优先，示例非穷举） | 改文件 | 结束必须交付 |
 | --- | --- | --- | --- |
-| **code** | 「完成…」「现在我需要…功能」「当前实现和我的要求有问题」「帮我改…」 | ✅ 限于本次需求涉及的文件，且**只在 `codex` 分支** | 改了什么 / 为什么 / 影响文件 / 如何回滚 + **按格式在 codex 上提交一次** |
+| **code** | 「完成…」「现在我需要…功能」「当前实现和我的要求有问题」「帮我改…」 | ✅ 限于本次需求涉及的文件，且**只在 `codex-mac` 分支** | 改了什么 / 为什么 / 影响文件 / 如何回滚 + **按格式在 codex-mac 上提交一次** |
 | **plan** | 「规划…」「方案」「怎么实现…」「设计一下…」「先想想怎么做」 | ❌ 不动代码（写 `plan.md` 须先问用户） | brainstorming 式多方案对比 → 推荐方案 → 等用户敲定后转 code |
 | **review** | 「验证…」「debug…」「看看为什么…」「这样对不对」「评估…」「评审…」 | ❌ 只读 | 现状 → 问题 → 建议改法 → **改前 vs 改后差异**，等批准 |
 | **test** | 「测试…」「跑一下…」 | ✅ 仅临时测试文件 | 用例 / 结果 / 结论；用户敲定后删除 |
@@ -26,7 +26,7 @@
 - 跨文件大改先出方案，得到「可以」再动手。
 - 不擅自加依赖、改构建配置、改 LICENSE。
 - **纯文档 / 规则类改动仍走 code 模式**，提交类型用 `docs`，同样适用本节其余约束。
-- **先切分支**：开工前确保在 `codex` 分支（不存在则 `git switch -c codex`），禁止直接在 `main` 上改代码。
+- **先切分支**：开工前确保在 `codex-mac` 分支（不存在则 `git switch -c codex-mac`），禁止直接在 `main` 上改代码。
 - **收尾必提交**：每次执行完 code（一次需求 = 一次提交）立即 commit 一次，提交规则见下节。
 - 禁止 git push / rebase / reset / commit --amend / force push，除非明确要求。
 - **不合并到 main**，合并门槛见下节分支策略。
@@ -87,19 +87,19 @@
 - **版本单一真源**：`Cargo.toml` 的 version；rpm / dmg 产物名必须与之一致，每版在 `docs/<日期>-<主题>/` 写变更摘要。
 - 不擅自安装工具链（如 `rustup`）或打包依赖：**先报告缺什么、给命令，等用户点头**。
 
-## 分支策略（codex → main）
+## 分支策略（codex-mac → main）
 
-- **只在 `codex` 分支写代码**；`main` 保持可发布、干净，禁止直接提交或手改。
-- 流程：`git switch codex`（不存在则 `git switch -c codex`）→ 改 → 自检 → 提交 → review → test → 用户点头 → 合并。
+- **只在 `codex-mac` 分支写代码**；`main` 保持可发布、干净，禁止直接提交或手改。
+- 流程：`git switch codex-mac`（不存在则 `git switch -c codex-mac`）→ 改 → 自检 → 提交 → review → test → 用户点头 → 合并。
 - **合并门槛（三条同时满足，缺一不可）**：
   1. **review 通过**：走 `open-code-review` 技能，无阻塞级 findings；遗留建议已告知用户。
   2. **tests 通过**：test 模式实际跑通的用例与结果已报告，无失败用例。
   3. **用户明确点头**：出现「可以合」「合并吧」之类的显式同意。默许、沉默、只说“看着行”都不算。
-- 未满足任一条 → **停在 codex**，不得自行合并、不得为了让 tests 绿而改测试集。
-- **回环**：review 出现 critical / high → 回 code 模式在 `codex` 修 → 重跑 test → 重新 review，直到无阻塞级 findings 才可请求合并。
-- 合并方式：`git switch main && git merge --no-ff codex`；如需 squash / rebase 合并，**先问**再动。
-- 推送：默认不 push；用户要求时**只推 `codex`**（非 force），`main` 仅在已合并且用户明确要求后推送。
-- 本规则生效前已落在 `main` 上的提交**视为历史、不追溯**；要收口（迁移到 codex）必须用户明确授权 `git reset --hard`，AI 不得自行修改 main 历史。
+- 未满足任一条 → **停在 codex-mac**，不得自行合并、不得为了让 tests 绿而改测试集。
+- **回环**：review 出现 critical / high → 回 code 模式在 `codex-mac` 修 → 重跑 test → 重新 review，直到无阻塞级 findings 才可请求合并。
+- 合并方式：`git switch main && git merge --no-ff codex-mac`；如需 squash / rebase 合并，**先问**再动。
+- 推送：默认不 push；用户要求时**只推 `codex-mac`**（非 force），`main` 仅在已合并且用户明确要求后推送。
+- 本规则生效前已落在 `main` 上的提交**视为历史、不追溯**；要收口（迁移到 codex-mac）必须用户明确授权 `git reset --hard`，AI 不得自行修改 main 历史。
 - 禁止：在 main 上改代码、force push、reset main 历史。
 
 ## plan 模式约束
