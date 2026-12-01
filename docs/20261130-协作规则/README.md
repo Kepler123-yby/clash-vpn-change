@@ -76,7 +76,8 @@ AI 在本仓库的行为已被约束成四模式（code / plan / review / test�
 ### 影响与风险
 
 - 纯规则 / 文案改动，**无代码、无构建产物**（不产出 tar.gz / rpm / dmg）。
-- 远程 `origin/codex` 分支仍存在，本地 `codex` 已不存在；若其他机器上仍停留在 `codex`，需自行 `git switch -c codex-mac` 或拉取远程分支，规则文档不再覆盖这种情况。
+- 远程 `origin/codex` 仍存在，且**属另一台 Linux 机器的分支，约定保留不删**；本地 `codex` 已不存在。两台机器各用自己的分支（Linux → `codex`，本机 → `codex-mac`），合并均走 `main`。
+- `AGENTS.md` 已补一条硬约束：不得删除 / 重命名 / force push `origin/codex`。
 - 合并命令已改为 `git merge --no-ff codex-mac`，旧命令会因分支不存在而失败。
 
 ### 回滚方式
@@ -86,5 +87,6 @@ AI 在本仓库的行为已被约束成四模式（code / plan / review / test�
 
 ### 待确认
 
-1. 是否要同步重命名远程分支（`git push origin codex-mac` 后删除 `origin/codex`）？默认不推、不删。
+1. 远程分支策略已定（2026-12-01 用户确认）：`origin/codex` 为另一台 Linux 机器的工作分支，**不删、不改**；本机只推 `codex-mac`。已写入 `AGENTS.md`，无需再确认。
 2. 是否要求文档正文（如本文件标题里的「codex」字样）也一并清除？本次只改分支指向，历史叙述保留原名。
+3. 两台机器的提交最终都合到 `main`，若出现分歧（两边都改了同一文件）由谁先合、需不需要我先做一次 `main` 同步？

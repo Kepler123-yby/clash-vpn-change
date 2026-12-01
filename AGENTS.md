@@ -99,6 +99,7 @@
 - **回环**：review 出现 critical / high → 回 code 模式在 `codex-mac` 修 → 重跑 test → 重新 review，直到无阻塞级 findings 才可请求合并。
 - 合并方式：`git switch main && git merge --no-ff codex-mac`；如需 squash / rebase 合并，**先问**再动。
 - 推送：默认不 push；用户要求时**只推 `codex-mac`**（非 force），`main` 仅在已合并且用户明确要求后推送。
+- 远程 `origin/codex` 属**另一台 Linux 机器**的工作分支：**保留、不删除、不重命名、不 force push**；本机只用 `codex-mac`。
 - 本规则生效前已落在 `main` 上的提交**视为历史、不追溯**；要收口（迁移到 codex-mac）必须用户明确授权 `git reset --hard`，AI 不得自行修改 main 历史。
 - 禁止：在 main 上改代码、force push、reset main 历史。
 
