@@ -183,3 +183,57 @@ mac 上的最终交付 = **把 `codex-mac` 推到远端 `origin/codex-mac`** + *
 1. 远程分支名确认是 `codex-mac`（与本地同名）还是裸名 `mac`？当前按 `codex-mac` 写入规则，如需裸名我改一行并推 `git push -u origin codex-mac:mac`。
 2. 是否每次发布都要求「推远程分支 + 发 assets」两段全做，还是小改动只推分支不发包？
 3. release tag 命名：`v0.1.0` 还是带平台后缀 `v0.1.0-mac`（避免与 Linux 机器同名版本抢 tag）？
+
+---
+
+## 追加：远程分支定名 `mac` + 两档交付（2026-12-01）
+
+### 结论
+
+前面四个待确认项已由你敲定，规则落定如下：
+
+| 决策 | 结果 |
+| --- | --- |
+| 远程分支名 | **`mac`**（本地 `codex-mac` → `git push origin codex-mac:mac`）；`origin/codex` 仍属 Linux 机器，不碰 |
+| 推分支频率 | **每次都推**：每次需求提交后立即推 `codex-mac:mac`（非 force） |
+| 发包条件 | **看当前版本是否合格**（有用户可感效果变化 / 版本号升级 / 包需更新），合格才走发包门槛 |
+| 小改动 | 提交 + 推分支即可，**不打 tag、不发包** |
+| tag 命名 | 加平台后缀：**`v<Cargo.toml version>-mac`**（如 `v0.1.0-mac`） |
+
+### 变更内容
+
+| 位置 | 改前 | 改后 |
+| --- | --- | --- |
+| 本地→远程映射 | 未定义（曾写 `origin/codex-mac`） | 固定 `git push origin codex-mac:mac`，远程分支名为 `mac` |
+| 工作流程 | 提交 → 推分支 → 门槛 → assets | 提交 → **每次都推 `mac`** → 版本合格才 review/test/点头 → tag + assets |
+| 门槛结构 | 单一「发布门槛」 | 拆成**两档交付**：① 推分支（每次都做，无门槛）② 发包（版本合格 + 三条门槛） |
+| 门槛适用范围 | 所有发布动作 | 只约束发包；推分支不受门槛阻塞 |
+| tag | `v<version>` | `v<version>-mac` |
+| 推送规则 | 默认不 push，唯一例外是发布 | 推 `codex-mac:mac` 与 `v<version>-mac` tag 属常规动作；其它 push 需明确要求 |
+| 未过门槛 | 停住、不发布 | 只推分支、停在 codex-mac，不打 tag、不发包 |
+| 交付出口 | 远程 `codex-mac` + assets | 远程 `mac` 分支（每次）+ 合格版本的 `v<version>-mac` assets |
+
+### 效果与验证方式
+
+1. `git ls-remote --heads origin` → 应出现 `refs/heads/mac`，且与本地 `codex-mac` 的 SHA 一致；仍保留 `refs/heads/codex`（Linux）与 `main`。
+2. `grep -n "codex-mac:mac\|v<version>-mac" AGENTS.md` → 分支策略与交付形态段落都能看到。
+3. 下次小改动：我只提交并推 `mac`，不会打 tag；只有版本合格且你说「发包」，才会看到 `v<version>-mac` 与 Release assets。
+4. `gh release list` → 未发包时应为空；发包后出现带 `-mac` 后缀的 tag。
+
+### 影响与风险
+
+- 纯规则 / 文案提交，无构建产物；本次仅按规则**推送 `codex-mac` → `origin/mac`**，不打 tag、不发 assets。
+- 首次推 `mac` 是新建远程分支，会创建 `origin/mac`；`origin/codex` 与 `main` 不受影响。
+- 两档交付依赖我判断「版本是否合格」；判断偏差时你可以一句话纠正（例如「这版不发包」）。
+- tag 带 `-mac` 后缀后，Linux 机器用 `v<version>` 或自带后缀即可，两平台不会抢 tag。
+
+### 回滚方式
+
+- 规则回滚：`git revert <本次提交>`。
+- 撤销远程 `mac` 分支：`git push origin --delete mac`（**需你点头**，属破坏性操作）。
+- 撤销发出的 tag / Release：`gh release delete v<version>-mac --yes --cleanup-tag`。
+
+### 待确认
+
+1. 版本合格与否的判定口径是否就以「用户可感效果变化 / 版本号升级」为准？若你希望更严格（每个版本都必须发包），告诉我改成「版本改动必须发包」。
+2. 我判断「小改动」时是否需要每次先报一句「本次按小改动处理，只推分支」再执行？（默认会这么做）
