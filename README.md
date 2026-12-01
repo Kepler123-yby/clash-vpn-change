@@ -50,6 +50,8 @@ clash-vpn-change --region JP --interval 300
 
 ### 1. 安装 CLI
 
+**macOS 版**使用 DMG 安装。参见 [macOS 安装与验证](docs/20261201-macOS启动识别/README.md)。
+
 **通用 Linux 版**提供 x86_64 和 ARM64 两种架构，运行前请启动本机 Mihomo 或 Clash Verge Rev。先运行 `uname -m`，按结果下载对应压缩包：
 
 | `uname -m` | 下载文件 |
@@ -87,6 +89,8 @@ sudo rpm --define '_pkgverify_level digest' -Uvh ./clash-vpn-change-0.1.7-1.x86_
 运行 `clash-vpn-change --region JP`。首行会列出控制器、策略组和代理集合。规则模式使用兜底规则指向的手动策略组，全局模式从 `GLOBAL` 开始检查当前选中的组。有多个可选组且无法判断时，在终端输入一次编号。以后同一控制器会复用仍有效的选择。后台使用前可以先在终端运行一次。
 
 Linux 上会读取 Clash Verge Rev 的运行配置或 Mihomo、Clash 常用配置目录里的 `config.yaml`，支持 XDG 目录。程序会验证控制接口返回的版本。常见的 `7897` 是代理流量端口，只有运行配置里的控制端口或套接字才能用于切换。
+
+macOS 上会读取 `~/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/clash-verge.yaml`。自动模式在当前订阅内测速和选点。
 
 ### 3. 可选配置
 

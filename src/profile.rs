@@ -106,9 +106,15 @@ pub fn directory(variable: &str, default: &str) -> Option<PathBuf> {
 
 pub fn candidates() -> Vec<Candidate> {
     let config = directory("XDG_CONFIG_HOME", ".config");
-    let paths = [
+    let verge = if cfg!(target_os = "macos") {
+        env::var_os("HOME")
+            .filter(|home| !home.is_empty())
+            .map(|home| PathBuf::from(home).join("Library/Application Support"))
+    } else {
         directory("XDG_DATA_HOME", ".local/share")
-            .map(|d| d.join("io.github.clash-verge-rev.clash-verge-rev/clash-verge.yaml")),
+    };
+    let paths = [
+        verge.map(|d| d.join("io.github.clash-verge-rev.clash-verge-rev/clash-verge.yaml")),
         config.as_ref().map(|d| d.join("mihomo/config.yaml")),
         config.as_ref().map(|d| d.join("clash/config.yaml")),
     ];

@@ -166,6 +166,8 @@ impl Controller {
                     }
                     Err(error) => panic!("accept failed: {error}"),
                 };
+                // macOS can inherit the listener's nonblocking mode on accept.
+                stream.set_nonblocking(false).unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(1)))
                     .unwrap();
@@ -557,6 +559,10 @@ fn reads_selector_over_unix_control_socket() {
     while child.try_wait().unwrap().is_none() {
         match listener.accept() {
             Ok((mut stream, _)) => {
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(1)))
+                    .unwrap();
                 let mut first = String::new();
                 BufReader::new(&stream).read_line(&mut first).unwrap();
                 assert!(first.starts_with("GET /proxies/Proxy "));
@@ -576,6 +582,18 @@ fn reads_selector_over_unix_control_socket() {
 
 #[test]
 fn startup_discovers_controller_and_match_group_before_measuring() {
+    assert_startup_discovery("mihomo/config.yaml");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn startup_discovers_clash_verge_in_macos_application_support() {
+    assert_startup_discovery(
+        "Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/clash-verge.yaml",
+    );
+}
+
+fn assert_startup_discovery(profile: &str) {
     let controller = Controller::start(
         &[
             ("one", &[("QZ mock slow", Some(80))]),
@@ -584,16 +602,25 @@ fn startup_discovers_controller_and_match_group_before_measuring() {
         "Old",
     );
     let root = controller.path.with_extension("xdg");
-    let dir = root.join("mihomo");
-    fs::create_dir_all(&dir).unwrap();
+    let profile = root.join(profile);
+    fs::create_dir_all(profile.parent().unwrap()).unwrap();
     let manual: Value = serde_json::from_slice(&fs::read(&controller.path).unwrap()).unwrap();
     let address = manual["controller"]
         .as_str()
         .unwrap()
         .trim_start_matches("http://");
-    fs::write(dir.join("config.yaml"), format!("mixed-port: 7897\nexternal-controller-unix: '{}/absent.sock'\nexternal-controller: '{address}' # local API\n",root.display())).unwrap();
+    let absent_socket = root.join("absent.sock");
+    fs::write(
+        profile,
+        format!(
+            "mixed-port: 7897\nexternal-controller-unix: '{}'\nexternal-controller: '{address}' # local API\n",
+            absent_socket.display()
+        ),
+    )
+    .unwrap();
     let output = cli()
         .current_dir(&root)
+        .env("HOME", &root)
         .env("XDG_CONFIG_HOME", &root)
         .env("XDG_DATA_HOME", &root)
         .env("XDG_STATE_HOME", &root)
