@@ -139,3 +139,47 @@ mac 这台机器的全部工作只留在 `codex-mac` 分支，**不做任何 cod
 1. 发布说明用「docs 里的 README 全文」还是我另写一段简短 release notes？（默认取该版本 docs 的结论段）
 2. tag 用 `v<version>`（如 `v0.1.0`）还是带平台后缀（如 `v0.1.0-mac`），因为 Linux 机器可能也发同名版本？
 3. Release 是建在 `main` 的提交上还是 `codex-mac` 的提交上？（默认建在 `codex-mac` 的 tag 上，这样 main 完全不动）
+
+---
+
+## 追加：mac 的成果必须发布到远程 `codex-mac` 分支（2026-12-01）
+
+### 结论
+
+mac 上的最终交付 = **把 `codex-mac` 推到远端 `origin/codex-mac`** + **在该 tag 的 GitHub Release 上传安装包 assets**。两段缺一不算发布；仍然绝不合并到 `main`。只在本地 commit 不算交付。
+
+### 变更内容
+
+| 位置 | 改前 | 改后 |
+| --- | --- | --- |
+| 工作流程终点 | … → **发布 assets** | … → **发布（推 `origin/codex-mac` + 发 assets）** |
+| 发布方式 | 只讲打 tag + `gh release create` | 拆成两段：① `git push -u origin codex-mac`（远程 mac 分支，非 force）② tag + assets 上传 |
+| 推送规则 | 默认不 push；用户要求时推 `codex-mac` 与 tag | 默认不 push，**唯一例外就是「发布」动作本身**；未到发布门槛前不 push；不推 `main`、不碰 `origin/codex` |
+| 交付出口 | 交付出口 = Release assets | 交付出口 = **远程 `codex-mac` + Release assets** |
+| code 模式段落 | 不合并到 main，最终发布 assets | 最终发布到远程 mac 分支 `origin/codex-mac` 并附 assets |
+
+### 效果与验证方式
+
+1. `grep -n "origin/codex-mac" AGENTS.md` → 分支策略与交付形态章节都能看到「推远程 mac 分支」的要求。
+2. `git remote -v` + `git ls-remote --heads origin codex-mac` → 发布后应能看到远端 `refs/heads/codex-mac`，SHA 与本地 `codex-mac` 一致。
+3. `gh release view v<version> --json assets` → assets 列表含 `clash-vpn-change-<version>-*.tar.gz` / `.dmg` 等，`sha256sum` 与 docs 一致。
+4. 你可以随时说「先别发布」——发布门槛未过时我不会 push、不会打 tag。
+
+### 影响与风险
+
+- 纯规则 / 文案改动，**本次没有 push、没有打 tag、没有发 assets**，只多一条本地提交。
+- 首次发布需 `gh` 已登录且有仓库写权限；缺工具或权限时按「先报告、等点头」处理。
+- 远端从此会有 `codex-mac`（mac）与 `codex`（Linux）两条并行分支，`main` 不再接收两边改动；两边若改了同一文件，冲突只能在各自分支或未来的整合里解决。
+- 若发布动作误推了 `main` 或 force push，属严重违规；回滚靠 `git push --force-with-lease` 之外的手段需先问。
+
+### 回滚方式
+
+- `git revert <本次提交>`（规则回滚，不影响已发 assets）。
+- 撤销一次发布：`gh release delete v<version> --yes --cleanup-tag`（删 Release 与 tag），远端分支保留；如需删除远端分支 `git push origin --delete codex-mac`，**必须先问**。
+- 仅撤销本地规则：`git checkout <该提交前> -- AGENTS.md`。
+
+### 待确认
+
+1. 远程分支名确认是 `codex-mac`（与本地同名）还是裸名 `mac`？当前按 `codex-mac` 写入规则，如需裸名我改一行并推 `git push -u origin codex-mac:mac`。
+2. 是否每次发布都要求「推远程分支 + 发 assets」两段全做，还是小改动只推分支不发包？
+3. release tag 命名：`v0.1.0` 还是带平台后缀 `v0.1.0-mac`（避免与 Linux 机器同名版本抢 tag）？

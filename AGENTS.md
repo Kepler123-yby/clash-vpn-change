@@ -29,7 +29,7 @@
 - **先切分支**：开工前确保在 `codex-mac` 分支（不存在则 `git switch -c codex-mac`），禁止直接在 `main` 上改代码。
 - **收尾必提交**：每次执行完 code（一次需求 = 一次提交）立即 commit 一次，提交规则见下节。
 - 禁止 git push / rebase / reset / commit --amend / force push，除非明确要求。
-- **不合并到 main**：mac 上所有工作都留在 `codex-mac`，最终以发布 assets 交付，发布门槛见下节分支策略。
+- **不合并到 main**：mac 上所有工作都留在 `codex-mac`，最终发布到远程 mac 分支 `origin/codex-mac` 并附 Release assets，发布门槛见下节分支策略。
 
 ## 提交规范（仅 code 模式）
 
@@ -85,13 +85,13 @@
 - **每次交付的 docs 必须写**：产物文件名、大小、`sha256sum`、安装命令、升级/卸载命令、自验命令。
 - 构建产物、`target/` 不提交；`dist/` 默认被 `.gitignore` 忽略，用户明确要求入库时用 `git add -f` 并在 docs 说明。
 - **版本单一真源**：`Cargo.toml` 的 version；rpm / dmg 产物名必须与之一致，每版在 `docs/<日期>-<主题>/` 写变更摘要。
-- **交付出口 = Release assets**：产物不进仓库、不靠合 main 交付，统一以 `v<version>` tag 的 GitHub Release assets 发出（详见「分支策略」发布方式）；每次发布在 docs 列出 asset 清单与 `sha256sum`。
+- **交付出口 = 远程 `codex-mac` + Release assets**：产物不进仓库、不靠合 main 交付；发布时推 `origin/codex-mac`，并在 `v<version>` tag 的 GitHub Release assets 带上安装包（详见「分支策略」发布方式）；每次发布在 docs 列出 asset 清单与 `sha256sum`。
 - 不擅自安装工具链（如 `rustup`）或打包依赖：**先报告缺什么、给命令，等用户点头**。
 
 ## 分支策略（mac：`codex-mac` 长期分支，不并 main）
 
 - **mac 上全部操作只在 `codex-mac` 分支**：改代码、提交、推送都只在它上面；`main` 保持可发布、干净，禁止直接提交、手改、合并。
-- 流程：`git switch codex-mac`（不存在则 `git switch -c codex-mac`）→ 改 → 自检（fmt / clippy / test）→ 提交 → review → test → **发布 assets**。
+- 流程：`git switch codex-mac`（不存在则 `git switch -c codex-mac`）→ 改 → 自检（fmt / clippy / test）→ 提交 → review → test → **发布（推 `origin/codex-mac` + 发 assets）**。
 - **绝不合并到 main**：`codex-mac` → `main` 的合并一律不做；用户说「合并」时先确认是否其实指「发布」，未明确点名 `main` 则按发布处理。
 - **发布门槛（三条同时满足，缺一不可）**：
   1. **review 通过**：走 `open-code-review` 技能，无阻塞级 findings；遗留建议已告知用户。
@@ -99,8 +99,12 @@
   3. **用户明确点头**：出现「可以发」「发布吧」「出包」之类的显式同意。默许、沉默、只说“看着行”都不算。
 - 未满足任一条 → **停在 codex-mac**，不得发布、不得为了让 tests 绿而改测试集。
 - **回环**：review 出现 critical / high → 回 code 模式在 `codex-mac` 修 → 重跑 test → 重新 review，直到无阻塞级 findings 才可请求发布。
-- **发布方式（最终交付）**：`dist/<version>/` 产物自验通过后，打 tag `v<Cargo.toml version>` 并把安装包作为 **GitHub Release assets** 上传（`gh release create v<version> dist/<version>/*`），发布说明取自对应 `docs/<日期>-<主题>/README.md`；不通过合并 main 交付。
-- 推送：默认不 push；用户要求时**只推 `codex-mac` 与该版本 tag**（非 force）；**不推 `main`**。
+- **发布方式（最终交付，两段缺一不可）**：
+  1. **推远程分支**：`git push -u origin codex-mac`（远程即 mac 分支 `origin/codex-mac`，非 force），把本地 `codex-mac` 完整交给远端；
+  2. **发 assets**：`dist/<version>/` 自验通过后，在 `codex-mac` 上打 tag `v<Cargo.toml version>` 并上传安装包为 **GitHub Release assets**（`gh release create v<version> dist/<version>/*`），发布说明取自对应 `docs/<日期>-<主题>/README.md`。
+
+  两段都不通过合并 main 交付；mac 的成果必须落到远程 `origin/codex-mac`，只在本地提交不算交付。
+- 推送：默认不 push，**唯一例外是「发布」动作本身**（推 `codex-mac` 与该版本 tag）；未到发布门槛前不 push，**不推 `main`**，不碰 `origin/codex`。
 - 远程 `origin/codex` 属**另一台 Linux 机器**的工作分支：**保留、不删除、不重命名、不 force push**；本机只用 `codex-mac`。
 - 本规则生效前已落在 `main` 上的提交**视为历史、不追溯**；要收口（迁移到 codex-mac）必须用户明确授权 `git reset --hard`，AI 不得自行修改 main 历史。
 - 禁止：在 main 上改代码、把 `codex-mac` 合进 main、force push、reset main 历史。
