@@ -90,3 +90,52 @@ AI 在本仓库的行为已被约束成四模式（code / plan / review / test�
 1. 远程分支策略已定（2026-12-01 用户确认）：`origin/codex` 为另一台 Linux 机器的工作分支，**不删、不改**；本机只推 `codex-mac`。已写入 `AGENTS.md`，无需再确认。
 2. 是否要求文档正文（如本文件标题里的「codex」字样）也一并清除？本次只改分支指向，历史叙述保留原名。
 3. 两台机器的提交最终都合到 `main`，若出现分歧（两边都改了同一文件）由谁先合、需不需要我先做一次 `main` 同步？
+
+---
+
+## 追加：mac 上不并 main，最终以 Release assets 交付（2026-12-01）
+
+### 结论
+
+mac 这台机器的全部工作只留在 `codex-mac` 分支，**不做任何 codex-mac → main 的合并**。验收通过后的最终交付出口是**打 tag + 把安装包上传成 GitHub Release assets**，`main` 保持干净、不再作为发布通道。
+
+### 变更内容
+
+| 位置 | 改前 | 改后 |
+| --- | --- | --- |
+| 分支策略标题 | `分支策略（codex-mac → main）` | `分支策略（mac：codex-mac 长期分支，不并 main）` |
+| 工作流程 | 改 → 自检 → 提交 → review → test → 用户点头 → **合并** | … → 用户点头 → **发布 assets** |
+| 新增硬约束 | — | **绝不合并到 main**；用户说「合并」时先确认是否其实指「发布」 |
+| 门槛命名与措辞 | 合并门槛 / 「可以合」「合并吧」 | 发布门槛 / 「可以发」「发布吧」「出包」 |
+| 未过门槛 | 停在 codex-mac，不得合并 | 停在 codex-mac，**不得发布** |
+| 回环终点 | … 请求合并 | … **请求发布** |
+| 交付动作 | `git switch main && git merge --no-ff codex-mac` | 打 tag `v<version>` → `gh release create v<version> dist/<version>/*` |
+| 推送 | 只推 codex-mac，main 合并且获要求才推 | 只推 `codex-mac` 与该版本 tag；**不推 main** |
+| 禁止项 | 在 main 改代码 / force push / reset main | 再加一条：**把 codex-mac 合进 main** |
+| 交付形态章节 | — | 新增「交付出口 = Release assets」：产物不进仓库、不靠合 main 交付，docs 列 asset 清单与 `sha256sum` |
+
+### 效果与验证方式
+
+1. `sed -n '90,104p' AGENTS.md` → 分支策略为「不并 main + 发布 assets」版本，已无 `git merge --no-ff` 字样。
+2. `grep -n "合并" AGENTS.md` → 只剩「不合并 / 绝不合并 / 不得把 codex-mac 合进 main」这类**禁止**语义。
+3. `git branch` → 本机仅 `codex-mac`；`main` 不动，`origin/codex`（Linux 机器）保留。
+4. 下次我做完改动只会停在 `codex-mac` 等你点头；你说「发布吧」我才打 tag 上传 assets，你说「合并」我会先问是不是指发布。
+
+### 影响与风险
+
+- 纯规则 / 文案改动，**无代码、无构建产物**；本次不打 tag、不发布 assets、不 push。
+- 发布方式改用 `gh` CLI + tag：若本机未登录 `gh` 或没有仓库权限，发布会卡在鉴权，届时按「先报告缺什么、等点头」处理，不擅自安装。
+- `main` 从此不再接收 mac 的改动，长期会与 `codex-mac` 分叉；这是用户明确要求的形态，非缺陷。
+- Linux 机器的 `origin/codex` 分支流程不受本规则约束（仍按它自己的约定走）。
+
+### 回滚方式
+
+- `git revert <本次提交>`。
+- 仅恢复合并流程：把分支策略段落改回 `codex-mac → main` 并在文末补回 `git merge --no-ff codex-mac` 一行。
+- 误发 assets：`gh release delete v<version> --yes`（tag 一并删除需加 `--cleanup-tag`），仓库文件不受影响。
+
+### 待确认
+
+1. 发布说明用「docs 里的 README 全文」还是我另写一段简短 release notes？（默认取该版本 docs 的结论段）
+2. tag 用 `v<version>`（如 `v0.1.0`）还是带平台后缀（如 `v0.1.0-mac`），因为 Linux 机器可能也发同名版本？
+3. Release 是建在 `main` 的提交上还是 `codex-mac` 的提交上？（默认建在 `codex-mac` 的 tag 上，这样 main 完全不动）
