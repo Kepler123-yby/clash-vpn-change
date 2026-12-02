@@ -42,3 +42,32 @@ AI 在本仓库的行为已被约束成四模式（code / plan / review / test�
 
 1. docs 文件夹命名用 `20261130-地区限定` 这种「日期-中文主题」是否合适？（也可改成英文 slug，如 `20261130-region-filter`）
 2. 是否需要我补一份 `docs/` 索引（`docs/README.md` 列出所有主题），方便你翻历史交付？
+
+## 2026-12-02 分支调整
+
+### 结论
+
+本地在 `codex` 编辑和提交，发布时直接快进远端 `main`。GitHub 上的 `codex` 分支已删除。
+
+### 变更内容
+
+`AGENTS.md` 更新了分支策略。审查、测试和用户明确授权仍是发布条件。当前仓库的本地 `codex` 跟踪 `origin/main`，`push.default` 已设为 `upstream`。获准发布时使用 `git push origin codex:main`。
+
+### 效果与验证方式
+
+- `git branch -vv` 应显示当前分支 `codex` 跟踪 `origin/main`。
+- `git ls-remote --heads origin main codex` 应只返回 `refs/heads/main`。在 `codex` 上运行 `git push --dry-run --porcelain` 应显示 `refs/heads/codex:refs/heads/main`。
+- `cargo fmt`、`cargo clippy --all-targets -- -D warnings` 和 `cargo test` 均通过，共 45 项测试。
+- 安装包沿用 `dist/0.1.7/` 的 x86_64、ARM64 通用包和 x86_64 RPM。本次复核了 SHA-256、归档内容以及 x86_64 版本输出。RPM 在临时数据库中跳过磁盘空间检查后通过安装干跑，系统级干跑需要 `sudo` 认证。文件名、大小、SHA-256 及安装、升级、卸载和自验命令见 [0.1.7 交付说明](../20261130-多vpn兼容/0.1.7.md)。
+
+### 影响与风险
+
+原远端 `codex` 的提交已包含在远端 `main` 历史中。其他已有克隆可运行 `git fetch --prune origin` 更新远端引用。若远端 `main` 前进，先同步到本地 `codex` 并复验，再发布。
+
+### 回滚方式
+
+在本地 `codex` 用 `git revert <本次提交>` 恢复规则。要恢复此前的本地 Git 配置，运行 `git config --local --unset push.default` 和 `git branch --unset-upstream codex`。如用户明确要求恢复已删除的远端分支，运行 `git push origin c29f88c132d1cde8e6ec38e80602d26ed7460804:refs/heads/codex`。
+
+### 待确认
+
+本次规则提交留在本地 `codex`。发布需完成约定的验证并取得明确授权。
