@@ -71,3 +71,31 @@ AI 在本仓库的行为已被约束成四模式（code / plan / review / test�
 ### 待确认
 
 本次规则提交留在本地 `codex`。发布需完成约定的验证并取得明确授权。
+
+## 2026-12-02 工作分支改为 maomaoyun-linux
+
+### 结论
+
+以后在本地 `maomaoyun-linux` 修改和提交，获准发布时推送到 `origin/main`。
+
+### 变更内容
+
+从本地 `codex` 创建并切换到 `maomaoyun-linux`，继承已有提交和 `origin/main` 上游。`AGENTS.md` 的开工、提交、审查修复和发布命令均使用新工作分支。
+
+### 效果与验证方式
+
+- `git branch -vv` 应显示当前分支为 `maomaoyun-linux`，跟踪 `origin/main`。`git push --dry-run --porcelain` 应显示 `refs/heads/maomaoyun-linux:refs/heads/main`。
+- `cargo fmt`、`cargo clippy --all-targets -- -D warnings` 和 `cargo test` 均通过，共 45 项测试。
+- 沿用 `dist/0.1.7/` 的两个 Linux 通用包和 x86_64 RPM，已复核摘要。文件名、大小、SHA-256 和安装、升级、卸载、自验命令见发布文档。[0.1.7 交付说明](../20261130-多vpn兼容/0.1.7.md)
+
+### 影响与风险
+
+已有工作改用 `git switch maomaoyun-linux` 开始。发布时使用 `git push origin maomaoyun-linux:main`，仍须完成审查、测试并取得明确授权。
+
+### 回滚方式
+
+`git switch codex` 可切回原工作分支及其规则。若本次提交已经发布，可用 `git revert <本次提交>` 生成回滚提交。
+
+### 待确认
+
+规则提交留在本地，等待发布授权。
