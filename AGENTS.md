@@ -26,7 +26,7 @@
 - 跨文件大改先出方案，得到「可以」再动手。
 - 不擅自加依赖、改构建配置、改 LICENSE。
 - **纯文档 / 规则类改动仍走 code 模式**，提交类型用 `docs`，同样适用本节其余约束。
-- **先切分支**：开工前切到本地 `maomaoyun-linux`（不存在则从 `origin/main` 创建），禁止直接在本地 `main` 上改代码。
+- **先切分支**：开工前切到本地 `maomaoyun-linux`，分支创建见下节分支策略。
 - **收尾必提交**：每次执行完 code（一次需求 = 一次提交）立即 commit 一次，提交规则见下节。
 - 禁止 git push / rebase / reset / commit --amend / force push，除非明确要求。
 - **发布前留在本地 `maomaoyun-linux`**，发布门槛见下节分支策略。
@@ -87,18 +87,18 @@
 - **版本单一真源**：`Cargo.toml` 的 version；rpm / dmg 产物名必须与之一致，每版在 `docs/<日期>-<主题>/` 写变更摘要。
 - 不擅自安装工具链（如 `rustup`）或打包依赖：**先报告缺什么、给命令，等用户点头**。
 
-## 分支策略（本地 maomaoyun-linux → 远端 main）
+## 分支策略（本地 maomaoyun-linux → 远端 maomaoyun-linux）
 
-- **所有修改和提交都在本地 `maomaoyun-linux`**。远端发布分支为 `origin/main`，工作分支仅在本地使用。
-- 流程：`git switch maomaoyun-linux`。首次创建时先 `git fetch origin`，再 `git switch -c maomaoyun-linux --track origin/main`。修改、自检并提交后，依次完成 review、test 和发布授权。
+- **所有修改和提交都在本地 `maomaoyun-linux`**。远端发布分支为 `origin/maomaoyun-linux`。
+- 流程：`git switch maomaoyun-linux`。首次发布后，其他克隆可先 `git fetch origin`，再用 `git switch -c maomaoyun-linux --track origin/maomaoyun-linux` 创建本地工作分支。修改、自检并提交后，依次完成 review、test 和发布授权。
 - **发布门槛（三条同时满足，缺一不可）**：
   1. **review 通过**：走 `open-code-review` 技能，无阻塞级 findings；遗留建议已告知用户。
   2. **tests 通过**：test 模式实际跑通的用例与结果已报告，无失败用例。
-  3. **用户明确授权推送**：如「推送到 main」「可以发布」。默许、沉默、只说“看着行”都不算。
+  3. **用户明确授权推送**：如「推送到 maomaoyun-linux」「可以发布」。默许、沉默、只说“看着行”都不算。
 - 未满足任一条时停在本地 `maomaoyun-linux`，不得为了让 tests 绿而改测试集。review 出现 critical / high 时，在 `maomaoyun-linux` 修复后重跑 test 并重新 review。
-- 获准发布时执行 `git push origin maomaoyun-linux:main`，从本地 `maomaoyun-linux` 快进远端 `main`。本地 `maomaoyun-linux` 跟踪 `origin/main`，仓库级 `git config --local push.default upstream` 可让该分支上的 `git push` 使用同一目标。
+- 获准发布时执行 `git push -u origin maomaoyun-linux:maomaoyun-linux`。首次发布会创建远端同名分支。配置同名上游并使用仓库级 `push.default=upstream` 时，`git push` 使用同一目标。
 - 若远端更新导致推送被拒，先 `git fetch origin`，在本地 `maomaoyun-linux` 处理分歧并重新验证后再推送。
-- 禁止在本地 `main` 上编辑或提交，禁止强制推送或重写 `main` 历史。
+- 禁止在其他本地分支上编辑或提交，禁止强制推送或重写远端分支历史。
 
 ## plan 模式约束
 
