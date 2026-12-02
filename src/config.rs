@@ -23,6 +23,8 @@ struct FileConfig {
     regions: Vec<String>,
     #[serde(default)]
     node_regions: HashMap<String, String>,
+    #[serde(default)]
+    node_multipliers: HashMap<String, f64>,
     test_url: Option<String>,
     node_timeout_ms: Option<u64>,
     round_timeout_ms: Option<u64>,
@@ -41,6 +43,8 @@ pub struct Config {
     pub providers: Vec<String>,
     pub regions: HashSet<String>,
     pub node_regions: HashMap<String, String>,
+    pub node_multipliers: HashMap<String, f64>,
+    pub prefer_high_multiplier: bool,
     pub test_url: String,
     pub node_timeout: Duration,
     pub round_timeout: Duration,
@@ -128,6 +132,13 @@ fn validate(config: FileConfig, regions: Option<&str>) -> Result<Config, ConfigE
     for (node, code) in config.node_regions {
         node_regions.insert(node, region_code(&code)?);
     }
+    if config
+        .node_multipliers
+        .iter()
+        .any(|(node, value)| !is_name(node) || !value.is_finite() || *value < 0.0)
+    {
+        return Err(invalid("node_multipliers 必须使用有效节点名和非负倍率"));
+    }
     let test_url = config
         .test_url
         .unwrap_or_else(|| "https://www.gstatic.com/generate_204".into());
@@ -152,6 +163,8 @@ fn validate(config: FileConfig, regions: Option<&str>) -> Result<Config, ConfigE
         providers: config.providers,
         regions,
         node_regions,
+        node_multipliers: config.node_multipliers,
+        prefer_high_multiplier: false,
         test_url,
         node_timeout: Duration::from_millis(node_timeout_ms.min(NODE_LIMIT_MS)),
         round_timeout: Duration::from_millis(round_timeout_ms.min(ROUND_LIMIT_MS)),

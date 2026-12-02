@@ -1,26 +1,39 @@
-# clash-vpn-change 使用指南
+# vpn-change 使用指南
 
-指定地区，让 Clash 自动测速。当前节点延迟升高或失效时，自动选用更快的可用节点。运行前请先启动 Clash Verge Rev 或 Mihomo，并加载你平时使用的订阅。
+指定地区，让 Clash 或猫猫云自动测速并选节点。默认支持 Clash Verge Rev 和 Mihomo，Linux 上可用 `--client maomaoyun` 选择猫猫云。
 
 ## 日常使用
 
 安装后，启动 Clash 并加载订阅，在任意目录运行以下命令即可选一次日本节点。首次运行也无需准备 JSON 或单独执行脚本。
 
 ```bash
-clash-vpn-change --region JP
+vpn-change --region JP
 ```
 
 要每五分钟重新选一次日本节点：
 
 ```bash
-clash-vpn-change --region JP --interval 300
+vpn-change --region JP --interval 300
 ```
 
 多个地区用逗号隔开，例如 `--region HK,JP`。自动识别时，省略地区表示不限地区。
 
 程序会立即执行第一轮，每轮结束后等待 300 秒。按 **Ctrl+C** 停止。要恢复先前的节点，可在 Clash 的策略组里选回输出中显示的原节点。
 
-### 何时换节点
+### 猫猫云 Linux
+
+打开已登录并已连接的猫猫云 Linux 客户端，将窗口留在中文主页。在同一个桌面会话里运行命令。程序通过 Linux 无障碍服务读取节点列表，调用客户端的单节点测速，再核对切换后的当前节点。需要系统提供 `busctl` 和桌面 AT-SPI 服务。
+
+```bash
+vpn-change --client maomaoyun --region JP
+vpn-change --client maomaoyun --region JP --interval 300
+```
+
+测速期间请让程序操作节点页。客户端完成节点测速后，程序会返回主页。如果客户端另有 Mihomo 外部控制器，可以通过 `--controller <本机控制地址>` 直接接入，或用 `--config <配置.json>` 固定策略组，配置中可加 `"node_multipliers": {"节点完整名称": 2.5}`。外部控制口能响应 `/version`，`7897` 是 SOCKS5 代理流量端口。
+
+猫猫云只在当前订阅内选节点。先按地区筛选并测延迟，在 300 ms 内按倍率从高到低排序，同倍率时优先保留当前节点，否则选延迟最低的。同档当前节点要满足地区和测速要求。若所有可用节点都超过 300 ms，按延迟选，延迟相同再比倍率。倍率可从 `2x`、`x2.5`、`2×`、`2倍` 等节点名称标记读取。300 ms 内明确倍率优先于未知倍率。
+
+### Clash 何时换节点
 
 以 `--region JP` 为例，当前节点属于日本且本轮测速成功时，按下表决定是否切换。
 
@@ -50,41 +63,41 @@ clash-vpn-change --region JP --interval 300
 
 ### 1. 安装 CLI
 
-**通用 Linux 版**提供 x86_64 和 ARM64 两种架构，运行前请启动本机 Mihomo 或 Clash Verge Rev。先运行 `uname -m`，按结果下载对应压缩包：
+**通用 Linux 版**提供 x86_64 和 ARM64 两种架构。先运行 `uname -m`，按结果下载对应压缩包：
 
 | `uname -m` | 下载文件 |
 | --- | --- |
-| `x86_64` | `clash-vpn-change-linux-x86_64.tar.gz` |
-| `aarch64` 或 `arm64` | `clash-vpn-change-linux-arm64.tar.gz` |
+| `x86_64` | `vpn-change-linux-x86_64.tar.gz` |
+| `aarch64` 或 `arm64` | `vpn-change-linux-arm64.tar.gz` |
 
 在下载目录解压，下例为 x86_64。ARM64 用户将第一行的文件名换成表中对应的名称。
 
 ```sh
-tar -xzf clash-vpn-change-linux-x86_64.tar.gz
-./clash-vpn-change --version
-./clash-vpn-change --region JP --interval 300
+tar -xzf vpn-change-linux-x86_64.tar.gz
+./vpn-change --version
+./vpn-change --region JP --interval 300
 ```
 
 要在任意目录使用下文的短命令，可把程序装到个人目录。升级时停止正在运行的 CLI，解压新版后再次执行安装命令。
 
 ```sh
 mkdir -p "$HOME/.local/bin"
-install -m 755 clash-vpn-change "$HOME/.local/bin/clash-vpn-change"
+install -m 755 vpn-change "$HOME/.local/bin/vpn-change"
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
 **RPM 版**供 x86_64 用户通过系统包管理器安装或升级。在安装包所在目录运行：
 
 ```sh
-sudo rpm --define '_pkgverify_level digest' -Uvh ./clash-vpn-change-0.1.7-1.x86_64.rpm
-/usr/bin/clash-vpn-change --version
+sudo rpm --define '_pkgverify_level digest' -Uvh ./vpn-change-0.1.9-1.x86_64.rpm
+/usr/bin/vpn-change --version
 ```
 
-两个版本都应显示 `clash-vpn-change 0.1.7`。如果终端仍显示旧版本，用 `command -v clash-vpn-change` 查看当前执行的文件。卸载个人安装用 `rm "$HOME/.local/bin/clash-vpn-change"`，卸载 RPM 用 `sudo rpm -e clash-vpn-change`。
+两个版本都应显示 `vpn-change 0.1.9`。从 `clash-vpn-change` 升级后，将定时任务和脚本改用 `vpn-change`，仍可通过 `--config` 使用原 JSON 路径。策略组记忆和订阅恢复状态沿用原目录。旧的个人安装可从 `~/.local/bin` 移除。卸载个人安装用 `rm "$HOME/.local/bin/vpn-change"`，卸载 RPM 用 `sudo rpm -e vpn-change`。
 
 ### 2. 首次运行
 
-运行 `clash-vpn-change --region JP`。首行会列出控制器、策略组和代理集合。规则模式使用兜底规则指向的手动策略组，全局模式从 `GLOBAL` 开始检查当前选中的组。有多个可选组且无法判断时，在终端输入一次编号。以后同一控制器会复用仍有效的选择。后台使用前可以先在终端运行一次。
+运行 `vpn-change --region JP`。首行会列出控制器、策略组和代理集合。规则模式使用兜底规则指向的手动策略组，全局模式从 `GLOBAL` 开始检查当前选中的组。有多个可选组且无法判断时，在终端输入一次编号。以后同一控制器会复用仍有效的选择。后台使用前可以先在终端运行一次。
 
 Linux 上会读取 Clash Verge Rev 的运行配置或 Mihomo、Clash 常用配置目录里的 `config.yaml`，支持 XDG 目录。程序会验证控制接口返回的版本。常见的 `7897` 是代理流量端口，只有运行配置里的控制端口或套接字才能用于切换。
 
@@ -93,8 +106,8 @@ Linux 上会读取 Clash Verge Rev 的运行配置或 Mihomo、Clash 常用配�
 使用非标准配置目录、多个本机实例，或想固定策略组时，用 `--config` 指定 JSON。这会跳过启动识别。已有配置可继续使用。
 
 ```bash
-mkdir -p ~/.config/clash-vpn-change
-vi ~/.config/clash-vpn-change/config.json
+mkdir -p ~/.config/vpn-change
+vi ~/.config/vpn-change/config.json
 ```
 
 以下是 Linux 上 Clash Verge Rev 的配置示例。它使用「节点选择」策略组，只测日本节点。
@@ -162,7 +175,7 @@ printf 'Authorization: Bearer %s\n' "$MIHOMO_SECRET" |
 ### 4. 使用手动配置运行
 
 ```bash
-clash-vpn-change --config ~/.config/clash-vpn-change/config.json
+vpn-change --config ~/.config/vpn-change/config.json
 ```
 
 一次成功切换的输出示例：
@@ -180,10 +193,10 @@ clash-vpn-change --config ~/.config/clash-vpn-change/config.json
 
 ```bash
 # 香港和日本的节点都参与本轮测速
-clash-vpn-change --region HK,JP
+vpn-change --region HK,JP
 
 # 本次比较所有地区
-clash-vpn-change --region ''
+vpn-change --region ''
 ```
 
 以下字段可按需加到同一份 JSON 配置中。修改配置后，重新启动正在周期运行的 CLI。
@@ -198,25 +211,25 @@ clash-vpn-change --region ''
 
 ## 地区命令速查
 
-安装 0.1.7 后，在任意目录运行下表中的命令。每轮结束后等待 300 秒。只想运行一次时，省略 `--interval 300`。
+安装 0.1.9 后，在任意目录运行下表中的命令。每轮结束后等待 300 秒。只想运行一次时，省略 `--interval 300`。
 
 | 地区 | `--region` 代码 | 每 5 分钟选一次 |
 | --- | --- | --- |
-| 日本 | `JP` | `clash-vpn-change --region JP --interval 300` |
-| 香港 | `HK` | `clash-vpn-change --region HK --interval 300` |
-| 台湾 | `TW` | `clash-vpn-change --region TW --interval 300` |
-| 新加坡 | `SG` | `clash-vpn-change --region SG --interval 300` |
-| 韩国 | `KR` | `clash-vpn-change --region KR --interval 300` |
-| 美国 | `US` | `clash-vpn-change --region US --interval 300` |
-| 英国 | `GB` | `clash-vpn-change --region GB --interval 300` |
-| 德国 | `DE` | `clash-vpn-change --region DE --interval 300` |
-| 法国 | `FR` | `clash-vpn-change --region FR --interval 300` |
-| 荷兰 | `NL` | `clash-vpn-change --region NL --interval 300` |
-| 加拿大 | `CA` | `clash-vpn-change --region CA --interval 300` |
-| 澳大利亚 | `AU` | `clash-vpn-change --region AU --interval 300` |
-| 中国大陆 | `CN` | `clash-vpn-change --region CN --interval 300` |
-| 香港和日本 | `HK,JP` | `clash-vpn-change --region HK,JP --interval 300` |
-| 不限地区 | 空字符串 | `clash-vpn-change --region '' --interval 300` |
+| 日本 | `JP` | `vpn-change --region JP --interval 300` |
+| 香港 | `HK` | `vpn-change --region HK --interval 300` |
+| 台湾 | `TW` | `vpn-change --region TW --interval 300` |
+| 新加坡 | `SG` | `vpn-change --region SG --interval 300` |
+| 韩国 | `KR` | `vpn-change --region KR --interval 300` |
+| 美国 | `US` | `vpn-change --region US --interval 300` |
+| 英国 | `GB` | `vpn-change --region GB --interval 300` |
+| 德国 | `DE` | `vpn-change --region DE --interval 300` |
+| 法国 | `FR` | `vpn-change --region FR --interval 300` |
+| 荷兰 | `NL` | `vpn-change --region NL --interval 300` |
+| 加拿大 | `CA` | `vpn-change --region CA --interval 300` |
+| 澳大利亚 | `AU` | `vpn-change --region AU --interval 300` |
+| 中国大陆 | `CN` | `vpn-change --region CN --interval 300` |
+| 香港和日本 | `HK,JP` | `vpn-change --region HK,JP --interval 300` |
+| 不限地区 | 空字符串 | `vpn-change --region '' --interval 300` |
 
 地区参数接受两个英文字母，大小写均可，多选用英文逗号连接。英国用 `GB`，美国用 `US`；程序会把节点名中的 UK、USA 分别识别为这两个地区。其他地区也可以传两字母代码，例如瑞士用 `CH`。节点名含独立代码或对应国旗即可匹配，也可以用配置中的 `node_regions` 指定节点所属地区。能否选到节点取决于当前订阅。
 
@@ -233,4 +246,4 @@ clash-vpn-change --region ''
 | 无匹配节点 | 核对地区代码和代理集合。若目标节点名称没有地区标识，在 `node_regions` 中补上对应关系。 |
 | 无可用节点 | 查看每份订阅列出的原因。超时可在 Clash 中测试同一 URL；重名节点需在订阅中加前缀区分；提示「节点不在目标策略组」时检查策略组成员。 |
 
-更多命令选项可运行 `clash-vpn-change --help`。
+更多命令选项可运行 `vpn-change --help`。

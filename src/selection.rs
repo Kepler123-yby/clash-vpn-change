@@ -1,4 +1,5 @@
 use std::{
+    cmp::Ordering,
     collections::{BTreeMap, HashMap, VecDeque},
     fmt,
     future::{ready, Future},
@@ -87,6 +88,7 @@ struct Candidate {
 struct ResultEntry {
     candidate: Candidate,
     delay: u16,
+    multiplier: Option<f64>,
 }
 
 pub async fn run(api: &Mihomo, config: &Config) -> Result<String, RoundError> {
@@ -295,7 +297,20 @@ async fn measure(
         current_measured |= candidate.name == group.now;
         if let Some(delay) = delay {
             report.available += 1;
-            available.push(ResultEntry { candidate, delay });
+            let multiplier = if config.prefer_high_multiplier {
+                config
+                    .node_multipliers
+                    .get(&candidate.name)
+                    .copied()
+                    .or_else(|| multiplier_in(&candidate.name))
+            } else {
+                None
+            };
+            available.push(ResultEntry {
+                candidate,
+                delay,
+                multiplier,
+            });
         } else {
             report.confirmed_failures += 1;
         }
@@ -314,6 +329,15 @@ async fn measure(
     if !available.is_empty() && !current_measured && current_candidate {
         return Err("无法确认当前节点的测速结果");
     }
+    if config.prefer_high_multiplier {
+        return Ok(available.into_iter().min_by(|left, right| {
+            compare_maomaoyun(
+                (&left.candidate.name, left.delay, left.multiplier),
+                (&right.candidate.name, right.delay, right.multiplier),
+                Some(&group.now),
+            )
+        }));
+    }
     Ok(available.into_iter().min_by_key(|entry| {
         let current = entry.candidate.name == group.now;
         (
@@ -323,6 +347,50 @@ async fn measure(
             entry.candidate.provider,
         )
     }))
+}
+
+pub fn multiplier_in(name: &str) -> Option<f64> {
+    name.split(|ch: char| !(ch.is_ascii_alphanumeric() || matches!(ch, '.' | '×' | '倍')))
+        .find_map(|token| {
+            let number = token
+                .strip_suffix(['x', 'X', '×', '倍'])
+                .or_else(|| token.strip_prefix(['x', 'X', '×']))?;
+            if !number
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || byte == b'.')
+            {
+                return None;
+            }
+            number.parse::<f64>().ok().filter(|rate| rate.is_finite())
+        })
+}
+
+pub fn compare_maomaoyun(
+    (left_name, left_delay, left_multiplier): (&str, u16, Option<f64>),
+    (right_name, right_delay, right_multiplier): (&str, u16, Option<f64>),
+    current: Option<&str>,
+) -> Ordering {
+    let left_slow = left_delay > KEEP_CURRENT_MS;
+    let right_slow = right_delay > KEEP_CURRENT_MS;
+    let multiplier_order = || {
+        right_multiplier
+            .unwrap_or(-1.0)
+            .total_cmp(&left_multiplier.unwrap_or(-1.0))
+    };
+    let current_order = (Some(left_name) != current).cmp(&(Some(right_name) != current));
+    left_slow
+        .cmp(&right_slow)
+        .then_with(|| {
+            if left_slow {
+                left_delay.cmp(&right_delay).then_with(multiplier_order)
+            } else {
+                multiplier_order()
+                    .then(current_order)
+                    .then_with(|| left_delay.cmp(&right_delay))
+            }
+        })
+        .then(current_order)
+        .then_with(|| left_name.cmp(right_name))
 }
 
 async fn apply(
@@ -343,6 +411,14 @@ async fn apply(
         return Err("当前节点在测速期间已变化，本轮停止".into());
     }
     let delay = winner.delay;
+    let multiplier = if config.prefer_high_multiplier {
+        match winner.multiplier {
+            Some(rate) => format!("，{rate}×"),
+            None => "，倍率未知".into(),
+        }
+    } else {
+        String::new()
+    };
     if group
         .all
         .iter()
@@ -354,13 +430,15 @@ async fn apply(
     }
     before_apply.await?;
     if group.now == name {
-        let reason = if delay <= KEEP_CURRENT_MS {
+        let reason = if config.prefer_high_multiplier && delay <= KEEP_CURRENT_MS {
+            "在 300 ms 内且处于最优倍率档"
+        } else if delay <= KEEP_CURRENT_MS {
             "处于 300 ms 保留范围内"
         } else {
             "没有更低延迟的可用节点"
         };
         return Ok(format!(
-            "保留当前节点 {name:?}（订阅 {provider:?}，{delay} ms，{reason}）"
+            "保留当前节点 {name:?}（订阅 {provider:?}，{delay} ms{multiplier}，{reason}）"
         ));
     }
     let write = api
@@ -372,9 +450,14 @@ async fn apply(
     let actual = api
         .group(&config.group, budget(deadline, APPLY_BUDGET))
         .await;
+    let reason = if config.prefer_high_multiplier && delay <= KEEP_CURRENT_MS {
+        "300 ms 内按倍率和延迟选优"
+    } else {
+        "延迟最低"
+    };
     match actual {
         Ok(actual) if actual.now == name => Ok(format!(
-            "从 {:?} 切到 {name:?}（订阅 {provider:?}，{delay} ms，延迟最低）",
+            "从 {:?} 切到 {name:?}（订阅 {provider:?}，{delay} ms{multiplier}，{reason}）",
             group.now
         )),
         Ok(actual) => Err(format!("目标是 {name:?}，读回为 {:?}", actual.now)),

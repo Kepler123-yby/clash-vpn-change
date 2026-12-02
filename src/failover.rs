@@ -346,6 +346,7 @@ impl From<String> for AutoError {
 }
 
 pub async fn automatic(regions: Option<&str>, secret: Option<&str>) -> Result<String, AutoError> {
+    // Existing recovery records and locks must survive the binary rename.
     let dir =
         profile::directory("XDG_STATE_HOME", ".local/state").map(|p| p.join("clash-vpn-change"));
     if let Some(dir) = dir

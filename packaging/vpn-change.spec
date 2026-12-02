@@ -1,17 +1,18 @@
 %global debug_package %{nil}
 
-Name:           clash-vpn-change
+Name:           vpn-change
 Version:        %{app_version}
 Release:        1
-Summary:        Region-filtered proxy selection for Mihomo
+Summary:        Region-filtered proxy selection for Clash and Maomaoyun
 License:        MIT
-Source0:        clash-vpn-change
+Source0:        vpn-change
 Source1:        LICENSE
 Source2:        config.example.json
+Obsoletes:      clash-vpn-change < %{version}-%{release}
 
 %description
-Select the lowest-latency proxy from one or more providers in a running
-Mihomo instance, optionally restricting candidates by country or region.
+Select proxies by region and measured latency in Clash or by traffic
+multiplier and measured latency in the Maomaoyun Linux client.
 
 %install
 install -Dpm 0755 %{SOURCE0} %{buildroot}%{_bindir}/%{name}

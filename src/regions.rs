@@ -9,6 +9,13 @@ pub fn matches(config: &Config, node: &str) -> bool {
     if let Some(code) = config.node_regions.get(node) {
         return config.regions.contains(code);
     }
+    matches_codes(&config.regions, node)
+}
+
+pub fn matches_codes(regions: &HashSet<String>, node: &str) -> bool {
+    if regions.is_empty() {
+        return true;
+    }
     let mut detected = HashSet::new();
     let upper = node.to_ascii_uppercase();
     let tokens: HashSet<_> = upper
@@ -57,7 +64,7 @@ pub fn matches(config: &Config, node: &str) -> bool {
             detected.insert((*code).to_string());
         }
     }
-    for code in &config.regions {
+    for code in regions {
         if tokens.contains(code.as_str()) {
             detected.insert(code.clone());
         }
@@ -90,7 +97,7 @@ pub fn matches(config: &Config, node: &str) -> bool {
             detected.insert(code.to_string());
         }
     }
-    detected.len() == 1 && detected.iter().any(|code| config.regions.contains(code))
+    detected.len() == 1 && detected.iter().any(|code| regions.contains(code))
 }
 
 fn flag_letter(character: char) -> Option<char> {

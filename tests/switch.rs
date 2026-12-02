@@ -17,7 +17,7 @@ mod verge;
 fn cli() -> Command {
     Command::new(
         std::env::var_os("CLASH_VPN_CHANGE_TEST_BINARY")
-            .unwrap_or_else(|| env!("CARGO_BIN_EXE_clash-vpn-change").into()),
+            .unwrap_or_else(|| env!("CARGO_BIN_EXE_vpn-change").into()),
     )
 }
 
@@ -54,7 +54,7 @@ impl Controller {
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
         let path = std::env::temp_dir().join(format!(
-            "scratch_clash-vpn-change-{}-{}.json",
+            "scratch_vpn-change-{}-{}.json",
             std::process::id(),
             address.port()
         ));
@@ -271,6 +271,124 @@ fn read_request(stream: &TcpStream) -> (String, Value) {
         request,
         serde_json::from_slice(&body).unwrap_or(Value::Null),
     )
+}
+
+#[test]
+fn maomaoyun_prioritizes_higher_multiplier_only_within_the_latency_limit() {
+    for (nodes, current, expected) in [
+        (
+            [("JP economy 1x", Some(60)), ("JP premium 2x", Some(180))],
+            "JP economy 1x",
+            "JP premium 2x",
+        ),
+        (
+            [("JP economy 1x", Some(60)), ("JP premium 2x", Some(450))],
+            "JP premium 2x",
+            "JP economy 1x",
+        ),
+        (
+            [("JP economy 1x", Some(400)), ("JP premium 2x", Some(450))],
+            "JP premium 2x",
+            "JP economy 1x",
+        ),
+        (
+            [("JP economy 2X", Some(60)), ("JP premium 2x", Some(300))],
+            "JP premium 2x",
+            "JP premium 2x",
+        ),
+    ] {
+        let controller = Controller::start(&[("one", &nodes)], current);
+        let output = cli()
+            .args(["--client", "maomaoyun", "--region", "JP", "--config"])
+            .arg(&controller.path)
+            .env_remove("MIHOMO_SECRET")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(*controller.selected.lock().unwrap(), expected);
+    }
+}
+
+#[test]
+fn maomaoyun_discovers_the_configured_controller_and_filters_regions_before_probing() {
+    let controller = Controller::start(
+        &[(
+            "one",
+            &[
+                ("JP economy 1x", Some(260)),
+                ("JP premium x2.5", Some(150)),
+                ("JP mid 2.5x", Some(200)),
+                ("US fast 9x", Some(1)),
+            ],
+        )],
+        "Old",
+    );
+    let config: Value = serde_json::from_slice(&fs::read(&controller.path).unwrap()).unwrap();
+    let output = cli()
+        .args([
+            "--client",
+            "maomaoyun",
+            "--controller",
+            config["controller"].as_str().unwrap(),
+            "--region",
+            "JP",
+        ])
+        .env_remove("MIHOMO_SECRET")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(*controller.selected.lock().unwrap(), "JP premium x2.5");
+    assert!(!controller
+        .requests()
+        .iter()
+        .any(|request| request.contains("US%20fast")));
+}
+
+#[test]
+fn maomaoyun_without_a_controller_uses_the_desktop_session() {
+    let output = cli()
+        .args(["--client", "maomaoyun"])
+        .env_remove("MIHOMO_SECRET")
+        .env(
+            "DBUS_SESSION_BUS_ADDRESS",
+            "unix:path=/nonexistent/vpn-change-test",
+        )
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("无法连接桌面无障碍总线"));
+}
+
+#[test]
+fn maomaoyun_uses_an_explicit_multiplier_for_an_unmarked_node() {
+    let controller = Controller::start(
+        &[(
+            "one",
+            &[("JP fast 1.5x", Some(50)), ("JP custom", Some(180))],
+        )],
+        "JP fast 1.5x",
+    );
+    controller.set_config("node_multipliers", json!({"JP custom": 2.5}));
+    let output = cli()
+        .args(["--client", "maomaoyun", "--region", "JP", "--config"])
+        .arg(&controller.path)
+        .env_remove("MIHOMO_SECRET")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(*controller.selected.lock().unwrap(), "JP custom");
 }
 
 #[test]

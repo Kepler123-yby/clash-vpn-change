@@ -78,9 +78,9 @@
   - Linux → 默认交付 **x86_64 和 ARM64 两个静态 musl `.tar.gz`**，解压后可直接运行。保留 x86_64 **`.rpm`** 供 RPM 用户安装。
   - macOS → **`.dmg`**
   - 其他系统 → 先问用户，不自行选格式。
-- **产物统一放** `dist/<version>/`（已 .gitignore，不进仓库）；包名 `clash-vpn-change`，版本与 `Cargo.toml` 一致。
+- **产物统一放** `dist/<version>/`（已 .gitignore，不进仓库）；包名 `vpn-change`，版本与 `Cargo.toml` 一致。
 - **Linux 通用包**：使用 `packaging/build-linux.sh` 构建。归档根目录包含可执行文件和 LICENSE，发布前验证两个架构，并在交付文档标明实测的发行版和模拟环境。
-- **RPM**：用 `rpmbuild`（系统自带）或 `cargo-generate-rpm`；静态编译（musl 可选）或声明 `Requires`。安装后二进制到 `/usr/bin/clash-vpn-change`。自验：`rpm -qpl <rpm>` 列表合理 + `sudo rpm -ivh --test <rpm>` 干跑通过。
+- **RPM**：用 `rpmbuild`（系统自带）或 `cargo-generate-rpm`；静态编译（musl 可选）或声明 `Requires`。安装后二进制到 `/usr/bin/vpn-change`。自验：`rpm -qpl <rpm>` 列表合理 + `sudo rpm -ivh --test <rpm>` 干跑通过。
 - **DMG**：`hdiutil` 仅 macOS 可用，**必须在 macOS 上打**；Linux 机器上不得伪造 dmg，只能交构建脚本并明确标注“未在 macOS 验证”。dmg 内为 `.app` 或裸二进制 + 安装说明。
 - **每次交付的 docs 必须写**：产物文件名、大小、`sha256sum`、安装命令、升级/卸载命令、自验命令。
 - 构建产物、`target/` 不提交；`dist/` 默认被 `.gitignore` 忽略，用户明确要求入库时用 `git add -f` 并在 docs 说明。
@@ -154,6 +154,7 @@
 ## 项目速览（AI 必读）
 
 - 目标：按本轮测速选节点，当前地区节点不超过 300 ms 时保留，超过 300 ms 且有更低延迟时切换，当前节点失效或地区不符则选可用地区节点；支持**地区限定**（硬过滤，先筛地区再测速选优）；同一运行配置内的多个代理集合合并选优。Linux Verge 的独立订阅配置按当前订阅优先，地区候选确认耗尽才切换，全部失败则恢复原订阅和节点并报告尝试链。
+- 猫猫云 Linux 使用当前订阅的节点。地区候选在 300 ms 内优先高倍率，同倍率且当前节点满足条件时保留当前节点，否则优先低延迟。全部候选超过 300 ms 时选延迟最低的节点。
 - 语言：**Rust**（edition 2021，cargo 工程）。
 - 现状：仅有 README / LICENSE / AGENTS.md / docs，实现未开始；动手前先确认入口与依赖。
 - 待补：目录结构、运行与发布方式 —— 由用户确认后填入，禁止 AI 臆造。

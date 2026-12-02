@@ -59,6 +59,22 @@ pub struct Endpoint {
     address: String,
     pub api: Mihomo,
     pub verge: bool,
+    maomaoyun: bool,
+}
+
+pub async fn connect_at(address: &str, secret: Option<&str>) -> Result<Endpoint, String> {
+    let controller = config::controller(address).map_err(|error| error.to_string())?;
+    let api =
+        Mihomo::new(controller, secret.map(str::to_owned)).map_err(|error| error.to_string())?;
+    verify(&api).await.map_err(|error| {
+        format!("无法连接猫猫云控制器 {address}（{error}），请核对外部控制器和 MIHOMO_SECRET")
+    })?;
+    Ok(Endpoint {
+        address: address.into(),
+        api,
+        verge: false,
+        maomaoyun: true,
+    })
 }
 
 pub async fn connect(secret: Option<&str>, verge_only: bool) -> Result<Endpoint, String> {
@@ -97,6 +113,7 @@ pub async fn connect(secret: Option<&str>, verge_only: bool) -> Result<Endpoint,
                     address: address.into(),
                     api,
                     verge: candidate.verge,
+                    maomaoyun: false,
                 })
             }
             Err(ApiError::Http(reqwest::StatusCode::UNAUTHORIZED)) => {
@@ -174,7 +191,7 @@ fn routed_group<'a>(
     best
 }
 
-fn state_file(address: &str) -> Result<PathBuf, String> {
+fn state_file(address: &str, maomaoyun: bool) -> Result<PathBuf, String> {
     let root = env::var_os("XDG_STATE_HOME")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
@@ -182,13 +199,19 @@ fn state_file(address: &str) -> Result<PathBuf, String> {
         .ok_or("无法确定策略组记忆目录，请设置 XDG_STATE_HOME")?;
     let mut hash = DefaultHasher::new();
     address.hash(&mut hash);
+    let prefix = if maomaoyun {
+        "maomaoyun-group"
+    } else {
+        "group"
+    };
     Ok(root
+        // Keep previously saved selections available after the binary rename.
         .join("clash-vpn-change")
-        .join(format!("group-{:016x}.json", hash.finish())))
+        .join(format!("{prefix}-{:016x}.json", hash.finish())))
 }
 
 fn choose(
-    address: &str,
+    endpoint: &Endpoint,
     groups: &BTreeMap<String, Vec<String>>,
     unresolved_route: Option<&str>,
     interactive: bool,
@@ -200,7 +223,8 @@ fn choose(
     if let Some(route) = unresolved_route {
         eprintln!("默认路由 {route:?} 下没有可直接测速的手动策略组。");
     }
-    let file = state_file(address)?;
+    let address = endpoint.address.as_str();
+    let file = state_file(address, endpoint.maomaoyun)?;
     if let Some((saved_address, group)) = fs::read(&file)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<(String, String)>(&bytes).ok())
@@ -258,7 +282,7 @@ pub async fn settings(
         .await
         .map_err(|e| format!("无法读取 Mihomo 模式（{e}）"))?;
     let route = match settings.mode.to_ascii_lowercase().as_str() {
-        "direct" => return Err("Clash 正在直连模式下运行，请先切换到规则或全局模式".into()),
+        "direct" => return Err("客户端正在直连模式下运行，请先切换到规则或全局模式".into()),
         "global" => Some("GLOBAL".into()),
         "rule" => {
             let rules: Rules = api
@@ -297,16 +321,14 @@ pub async fn settings(
         }
     }
     if groups.is_empty() {
-        return Err(
-            "没有含可测速节点的 select 策略组，请在 Clash 中加载订阅并检查策略组成员".into(),
-        );
+        return Err("没有含可测速节点的 select 策略组，请加载订阅并检查策略组成员".into());
     }
     let group = match route
         .as_deref()
         .and_then(|r| routed_group(r, &proxies, &groups))
     {
         Some(group) => group.to_string(),
-        None => choose(address, &groups, route.as_deref(), interactive)?,
+        None => choose(endpoint, &groups, route.as_deref(), interactive)?,
     };
     let sources = groups.remove(&group).ok_or("已选策略组不存在")?;
     let config =
